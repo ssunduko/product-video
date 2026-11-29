@@ -395,6 +395,16 @@ visual reviews before a PASS the user took.
   hard-cut fragment (clicks to -4 dBFS) and two lines lost their first S. A
   review FAIL and a second re-voice (about 2,400 characters) to learn it.
   Check every join (last 60 ms of each clip) before a full review.
+- **Judge a voice A/B on its joins too, not only its sound.** The context
+  fault was already in the short A/B clips (about 400 characters); only
+  brightness and pace were measured there, so it surfaced after a full
+  re-voice and a review. On any new delivery setting, measure the last 60 ms
+  of each A/B clip and the first 5 ms of the next before re-voicing a video.
+- **A model in `.env` applies to every voice.** `eleven_v4` was set globally
+  while the avatar voice did not list it (`high_quality_base_model_ids` on
+  `GET /v1/voices/<id>`). Check every configured voice before setting a model,
+  and set one per video in its manifest `env` instead; a model change also
+  re-voices and re-bills every rebuilt video.
 - **Subtitles under music need the voice-only track.** A music bed fills every
   pause, so snapping to speech on the final mix put the intro subtitle 0.65 s
   early; `publish.mjs subtitles` now reads `<name>.nomusic.mp4`, and explainer
@@ -416,6 +426,13 @@ visual reviews before a PASS the user took.
   And Git Bash's `grep -c $'\r'` printed 0 on a file the working copy had as CRLF
   (`core.autocrlf`): check line endings from node, not grep. Write the edit script
   to a file, or use the Edit tool, for anything with quotes, `$` or backslashes.
+- **Even an edit script in a file dropped regex backslashes** (2026-11-29).
+  Replacement code inside a template literal, written through a heredoc, came
+  out with `/s+/` for `/\s+/` and `/.mp4$/` for `/\.mp4$/`, and node `--check`
+  passed because both are valid regexes. Two repair scripts failed the same
+  way; the Edit tool fixed it first time. Use the Edit tool for any code that
+  holds a regex, and after a scripted edit read the changed lines back rather
+  than trusting a syntax check.
 - **An agent file must start with `---`.** `.claude/agents/video-qa.md` began
   with a corrupted line (`++++…---`), so its frontmatter never parsed and the
   agent never loaded; it went unnoticed for a week (fixed 2026-11-18).
