@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadTarget } from './target.mjs';
-import { pickProvider, TTS_CACHE as OUT_TTS } from './tts.mjs';
+import { pickProvider, shownClipKey, TTS_CACHE as OUT_TTS } from './tts.mjs';
 import { speechMs } from './author.mjs';
 import { OUT, captureSpace } from './paths.mjs';
 
@@ -139,7 +138,7 @@ function autoSpeeds() {
 function lineMs(text) {
   try {
     const provider = pickProvider();
-    const hash = crypto.createHash('sha256').update(`${provider.name}|${provider.voice}|${text}`).digest('hex').slice(0, 16);
+    const hash = shownClipKey(provider, text); // the key speak() caches under
     const file = [path.join(OUT_TTS, `${hash}.lead.mp3`), path.join(OUT_TTS, `${hash}.mp3`)].find((f) => fs.existsSync(f));
     if (file) {
       const s = Number(execFileSync(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]).toString());

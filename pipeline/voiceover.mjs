@@ -11,6 +11,7 @@
 //   # Title                       (ignored)
 //   > a note                      (ignored)
 //   ## brand {hold=1.5}           a section: its name, and seconds held after it
+//   ## partners {tone=highlight}  read with the TTS_TONE_HIGHLIGHT settings (tts.mjs)
 //   It starts with you, [#brand] the brand.
 //   You give them to {Acmemsg|Acme Message}.
 //
@@ -32,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { pickProvider, speakTimed, audioDuration } from './tts.mjs';
+import { pickProvider, speakTimed, audioDuration, toneEnv } from './tts.mjs';
 import { loadTarget } from './target.mjs';
 
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
@@ -57,13 +58,16 @@ export function parseScript(md) {
     if (names.has(name)) throw new Error(`voiceover: two sections are called "${name}"`);
     names.add(name);
     let hold = 0;
+    let tone = null;
     for (const opt of (m[2] ?? '').split(/[,\s]+/).filter(Boolean)) {
       const o = opt.match(/^hold=([\d.]+)$/);
-      if (!o) throw new Error(`voiceover: section "${name}" option "${opt}" (only hold=seconds)`);
-      hold = Number(o[1]);
+      const t = opt.match(/^tone=([a-z][\w-]*)$/);
+      if (o) hold = Number(o[1]);
+      else if (t) tone = t[1];
+      else throw new Error(`voiceover: section "${name}" option "${opt}" (hold=seconds or tone=name)`);
     }
     const line = body.filter((l) => !l.trimStart().startsWith('>')).join(' ').trim();
-    sections.push({ name, hold, ...tokenise(line, name) });
+    sections.push({ name, hold, tone, ...tokenise(line, name) });
   }
   if (!sections.length) throw new Error('voiceover: the script has no "## section"');
   const marks = new Set();
@@ -220,13 +224,19 @@ export function narrationCues(timing) {
 
 // Voices every sentence, places them, writes narration.m4a and timing.json.
 export async function voiceScript(sections, dir, { log = console.log } = {}) {
-  const provider = pickProvider();
+  // one provider per tone, every tone checked before anything is voiced
+  const providers = new Map();
+  for (const t of new Set(sections.map((s) => s.tone ?? ''))) providers.set(t, pickProvider({ ...process.env, ...toneEnv(t) }));
+  const provider = providers.get('') ?? pickProvider();
   const clips = [];
   let billed = 0;
+  // every sentence in reading order, so each can be voiced with its neighbours
+  const order = sections.flatMap((s) => s.sentences);
   for (const sec of sections) {
     const row = [];
     for (const sen of sec.sentences) {
-      const r = await speakTimed(provider, sen.spoken);
+      const i = order.indexOf(sen);
+      const r = await speakTimed(providers.get(sec.tone ?? ''), sen.spoken, { previous: order[i - 1]?.spoken, next: order[i + 1]?.spoken });
       if (!r.cached) billed++;
       const duration = audioDuration(r.file);
       const tokens = sec.words.slice(sen.first, sen.first + sen.count);
@@ -236,6 +246,7 @@ export async function voiceScript(sections, dir, { log = console.log } = {}) {
     clips.push(row);
   }
   const { timing, placed } = planTimeline(sections, clips);
+  for (const sec of sections) if (sec.tone) timing.sections[sec.name].tone = sec.tone;
   fs.mkdirSync(dir, { recursive: true });
   const audio = path.join(dir, 'narration.m4a');
   mixTrack(placed, timing.duration, audio);
@@ -246,7 +257,8 @@ export async function voiceScript(sections, dir, { log = console.log } = {}) {
   // the cues publish.mjs times subtitles from, as narrate.mjs writes them: each
   // sentence as it is shown, at the time it starts
   fs.writeFileSync(path.join(dir, 'narration.json'), JSON.stringify(narrationCues(out), null, 1));
-  log(`voiceover: ${all.length} sentences (${billed} new, ${all.length - billed} cached), word times from the voice on ${exact}, spread on ${all.length - exact}`);
+  const tones = [...providers.keys()].filter(Boolean);
+  log(`voiceover: ${all.length} sentences (${billed} new, ${all.length - billed} cached), word times from the voice on ${exact}, spread on ${all.length - exact}${tones.length ? `; tones: ${tones.join(', ')}` : ''}`);
   return { audio, timing: out };
 }
 

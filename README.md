@@ -30,6 +30,9 @@ cursor, and a styled window frame.
     explainer-author.mjs  an explainer's storyboard -> its generated script,
                     shots and provenance sidecar; --check (see "Explainer videos")
     sketch.mjs      hand-drawn strokes and isometric blocks for the sketch3d look
+    voice-design.mjs  a more expressive voice from a description (ElevenLabs
+                    voice design or remix): three previews to pick from, then
+                    a voice id (see "Expressive voices")
     voiceover.mjs   an explainer's script.md -> narration track + the time of
                     every section, marker and word (see "Explainer videos")
     music.mjs       background music mixed under the joined video
@@ -972,6 +975,51 @@ into the next, or when narration outlasts the video.
 | `NARRATION_PREMIX_LUFS` | `-20` | common level every clip is put on before the mix |
 | `NARRATION_FILTER` | `speechnorm=e=3:r=0.0008:l=1,loudnorm=I=-16:TP=-1.5:LRA=11` | the master chain over the finished mix (also `voiceover.mjs`'s track) |
 | `TTS_CACHE_DIR` | `out/tts` | where voiced lines are cached; the tests point it at a seeded temporary folder |
+| `TTS_MODEL` | `eleven_multilingual_v2` | the ElevenLabs model every line is spoken with (`eleven_v3` is the expressive one) |
+| `TTS_STABILITY` | `0.5` | 0-1: lower gives a broader emotional range, higher a more even read |
+| `TTS_SIMILARITY` | `0.75` | 0-1: how closely the voice sticks to its original |
+| `TTS_STYLE` | `0` | 0-1: more of the voice's own style (ElevenLabs notes it can add latency) |
+| `TTS_SPEED` | `1` | 0.5-2: slower or faster speech |
+| `TTS_CONTEXT` | off | `on` sends each line with the lines around it, so sentences voiced one at a time sound like one read. Leave it off for explainers: measured 2026-11-29, ElevenLabs then starts the next line inside the clip, so 9 of 25 joins ended in a cut-off fragment (a click) and some lines lost their first consonant |
+| `ELEVENLABS_API_BASE` | `https://api.elevenlabs.io` | where the ElevenLabs calls go; the tests point it at a local stand-in |
+| `TTS_TONE_SETUP`, `TTS_TONE_HIGHLIGHT` (any `TTS_TONE_<NAME>`) | none | a named tone: `key=value` pairs (`model`, `stability`, `similarity`, `style`, `speed`) read over the base settings for a script section marked `{tone=<name>}`, e.g. `stability=0.35,style=0.35,speed=1.04` |
+
+#### Expressive voices
+
+Each video can have its own voice and delivery. Set them in its manifest's
+`env`: `DEMO_TTS_VOICE` for the voice, and the `TTS_*` settings above for how
+it reads (for a livelier read, try `TTS_STABILITY` 0.35-0.45 and `TTS_STYLE`
+0.2-0.3, then listen; too low and sentences stop sounding alike). The model and
+the settings are part of a line's cache key whenever they differ from the
+defaults, so a change re-voices the lines once and is never mixed with clips
+voiced the old way; at the defaults the keys are the ones lines always had.
+
+To make a voice, `voice-design.mjs` asks ElevenLabs for three previews reading
+the video's own script, saves them to listen to, and creates the one picked:
+
+```powershell
+node voice-design.mjs design --script ..\explainers\x\script.md --sections path,brand -o ..\out\voices\x\design-1 `
+  --description "Native American English. Female, mid-20s. Studio quality. Persona: friendly product educator. Emotion: warm, upbeat, confident. ..."
+node voice-design.mjs remix --script ... --description "warmer, livelier, slightly brisker" -o ...   # change a voice you own
+node voice-design.mjs create ..\out\voices\x\design-1 --pick 2 --name "Warm educator"            # prints the manifest line
+```
+
+**Tone per step.** A script section can carry a tone (`## brand {tone=setup}`;
+a storyboard section's `"tone"`), and `voiceover.mjs` voices its sentences with
+`TTS_TONE_<NAME>` over the base settings: a calm, even read for setup steps and
+a brighter, more engaged one for a feature that saves time. Every tone a script
+names must be defined, or the voicing stops before the first call; `timing.json`
+records each section's tone. Measured on one voice (2026-11-29), setup at
+`stability=0.55,style=0.1,speed=0.97` and highlight at
+`stability=0.35,style=0.35,speed=1.04` made the highlight about 4% brighter and
+0.6 LU louder than the setup it follows, where one setting for both read them
+alike; push the two apart for a stronger shift, and listen.
+
+Remix keeps a voice and changes what you describe, but only for your own
+(designed or cloned) voices: a library voice is refused, so design one in its
+image instead. Designing bills only the preview text, once for the three.
+`--model eleven_ttv_v3` designs for the expressive model; check one sentence
+still returns word times before an explainer uses a new model.
 
 ### 9. Take the dead air out
 
@@ -1231,6 +1279,9 @@ node explainer.mjs ..\explainers\example-review\explainer.json --frame 11.5 -o .
 Each shot is a diagram spec (the format above) whose elements take **`at`**
 and **`out`** times in place of `step`.
 
+- **Tone.** A storyboard section's `"tone": "setup"` or `"highlight"` reaches the
+  script as `{tone=...}`, and the voice reads it with that tone's settings (see
+  "Expressive voices").
 - **Times** count from the shot's start: seconds, `-1` (already there, carried
   over from the shot before), a `"#marker"` in the narration, or a spoken word
   or phrase (`"register"`, `"register#2"` for its second time).
@@ -1504,9 +1555,13 @@ with what `check` prints.
 narration line, each section card's headline and the outro card's voice. Each
 line is placed from the edit (its cue through tighten's time map, after the
 intro card and the section cards) and then snapped to where the speech starts
-in the final audio, so it matches what is heard; it ends where that speech
-stops. Lines longer than two subtitle rows (84 characters) are split at
-sentences, or evenly at a comma. Upload it in Studio under Video elements →
+in the final audio (the voice-only `<name>.nomusic.mp4` when music was mixed
+in, since a music bed fills the pauses), so it matches what is heard; it ends
+where that speech stops. An explainer line is placed on its first spoken word
+instead, from the voiceover's word times. Lines longer than two subtitle rows
+(84 characters) are split at sentences, or evenly at a comma; with word times
+each piece starts on its own first word, otherwise the line's time is shared
+out by text length. Upload it in Studio under Video elements →
 Subtitles → Upload file → With timing.
 
 ```bash
@@ -1714,7 +1769,7 @@ npm run test:integration   # the real CLIs end to end; needs ffmpeg (about a min
 | Suite | Folder | Covers |
 |---|---|---|
 | unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering, routes, badges and partial paths (`diagram.mjs`); explainer specs, shot spans, cues on seconds, markers and words, progress and frame keys (`explainer.mjs`); the layout gate (`explainer.mjs`); hand-drawn strokes, blocks, node images, split panels, marks and cue offsets (`sketch.mjs`, `diagram.mjs`, `explainer.mjs`); the icons look (accent titles, discs, chips, level arrows, a panel title that fits), moving nodes and the overlap exemption; what a storyboard generates and refuses (`explainer-author.mjs`); the script language, character times to words, the narration timeline, estimates and subtitle cues (`voiceover.mjs`), the timed ElevenLabs call (`tts.mjs`, `fetch` stubbed) |
-| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice |
+| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice; `publish.mjs` subtitles for a built explainer of generated media under a music bed (each line and each piece of a long one on its spoken words, the intro found on the voice-only track); `voice-design.mjs` against a local stand-in for the ElevenLabs API (previews, create, a refusal) and `voiceover.mjs` with delivery settings and per-step tones from a seeded cache |
 
 Neither suite calls a text-to-speech API, a browser or the app: the avatar
 clips and the take are solid-colour stand-ins made with ffmpeg, and the voice

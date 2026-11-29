@@ -14,13 +14,15 @@ System_Ext(ffmpeg_ffprobe, "ffmpeg / ffprobe", "Local CLI. On PATH, or via FFMPE
 ContainerDb(work_directory, "Work directory", "out/ · out/{video}/{part}/", "One folder per take: out/ by default, or out/{video}/{part}/ when the build orchestrator sets DEMO_OUT, so takes never overwrite each other.")
 
 Container_Boundary(e_voiceover_2, "8e · Voiceover") {
-  Component(script_reader, "Script reader", "voiceover.mjs parseScript", "Sections with their holds, markers at the next spoken word, shown and spoken forms, sentences; refuses a repeated section or marker.")
+  Component(script_reader, "Script reader", "voiceover.mjs parseScript", "Sections with their holds and tones, markers at the next spoken word, shown and spoken forms, sentences; refuses a repeated section or marker, or an unknown option.")
   Component(timed_voice, "Timed voice", "tts.mjs speakTimed", "One clip per sentence from the cache, or voiced with the time of every character (ElevenLabs with-timestamps) and cached beside it; the breath before the first word trimmed and the times shifted.")
   Component(word_timer, "Word timer", "voiceover.mjs timeWords", "Character times to words; when they do not line up with the script, or the provider gives none, the words share the span by their letters.")
   Component(timeline_2, "Timeline", "voiceover.mjs planTimeline", "A lead, a pause between sentences and a longer one between sections, holds after; the time of every section, marker, word and sentence on the video clock.")
   Component(track_mixer, "Track mixer", "ffmpeg ebur128 + amix + loudnorm", "Puts every clip on a common level, places it, and sets the track to -16 LUFS like the narrator.")
+  Component(voice_designer, "Voice designer", "voice-design.mjs", "Makes a more expressive voice for a video: asks ElevenLabs voice design (or remix, for a voice the account owns) for three previews reading the video script, saves them with what made them, and cre...")
 }
 
+Rel(voice_designer, timed_voice, "Its voice id, set per video, voices")
 Rel(explainer_specs, script_reader, "script.md to")
 Rel(script_reader, timed_voice, "Sentences to")
 Rel(timed_voice, tts_clip_cache, "Reuses or adds clips and alignments")

@@ -31,11 +31,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadTarget } from './target.mjs';
-import { pickProvider, TTS_CACHE } from './tts.mjs';
+import { pickProvider, shownClipKey, TTS_CACHE } from './tts.mjs';
 import { OUT, projectPath as projectFile } from './paths.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -170,11 +169,7 @@ function silences(file, minS) {
 function lineDurationS(text) {
   try {
     const provider = pickProvider();
-    const hash = crypto
-      .createHash('sha256')
-      .update(`${provider.name}|${provider.voice}|${text}`)
-      .digest('hex')
-      .slice(0, 16);
+    const hash = shownClipKey(provider, text); // the key speak() caches under
     // narrate.mjs plays the head-trimmed clip when there is one
     const file = firstExisting(
       path.join(TTS_CACHE, `${hash}.lead.mp3`),
