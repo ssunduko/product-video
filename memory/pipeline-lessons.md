@@ -382,7 +382,23 @@ visual reviews before a PASS the user took.
   frame.
 - **Explainers publish with hand-written chapters.** No section cards means no
   automatic chapters; the description's chapters came from the narration
-  timing, with the intro and the opening line merged to reach 10 s.
+  timing, with the intro and the opening line merged to reach 10 s. A re-voice
+  moves them: recompute from `timing.json` section starts plus the intro
+  offset (intro card length less the dissolve, 6.65 s for a 7.4 s card).
+- **Tone per step works, gently.** Setup at `stability=0.55,style=0.1,speed=0.97`
+  and highlight at `stability=0.35,style=0.35,speed=1.04` made the highlights
+  about 4% brighter and 0.4-0.6 LU more present (2026-11-29). Settings alone on
+  one flat voice changed little; a designed voice followed a "brighter for
+  features" brief far more (+16%), at the cost of a new voice.
+- **Keep `TTS_CONTEXT` off.** With the neighbouring sentences sent, ElevenLabs
+  starts speaking the next line inside the clip: 9 of 25 joins ended in a
+  hard-cut fragment (clicks to -4 dBFS) and two lines lost their first S. A
+  review FAIL and a second re-voice (about 2,400 characters) to learn it.
+  Check every join (last 60 ms of each clip) before a full review.
+- **Subtitles under music need the voice-only track.** A music bed fills every
+  pause, so snapping to speech on the final mix put the intro subtitle 0.65 s
+  early; `publish.mjs subtitles` now reads `<name>.nomusic.mp4`, and explainer
+  lines go on their word times.
 
 ## Files
 

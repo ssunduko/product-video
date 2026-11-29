@@ -131,3 +131,22 @@ test('an explainer part gives its card copy from the manifest, so the descriptio
   assert.match(y.description, /^How it all fits together/);
   assert.match(y.description, /Questions\? Reach out: help@example\.com$/);
 });
+
+test('subtitles: a long line with word times is split on its words, not by text length', async () => {
+  const { chunkLine, buildSubtitles } = await import('../../publish.mjs');
+  // 20 words; the voice slows down in the second half, so text length would misplace the split
+  const text = 'One two three four five six seven eight nine ten, eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty.';
+  const words = text.split(' ').map((_, i) => (i < 10 ? { start: i * 0.15, end: i * 0.15 + 0.12 } : { start: 1.5 + (i - 10) * 0.7, end: 1.5 + (i - 10) * 0.7 + 0.6 }));
+  const flat = chunkLine(text, 0, 9, 84);
+  const timed = chunkLine(text, 0, 9, 84, words);
+  assert.equal(timed.length, 2);
+  assert.equal(timed[1].text.split(' ')[0], 'eleven');
+  assert.equal(timed[1].start, 1.5, 'the second piece starts on its first word');
+  assert.ok(Math.abs(flat[1].start - 1.5) > 1, 'by text length it would not');
+  assert.ok(timed[0].end <= timed[1].start);
+  // a line with word times is placed on its words; one without is snapped to speech
+  const cues = [{ atMs: 1000, text: 'Hello there.', words: [{ start: 1, end: 1.4 }, { start: 1.5, end: 2 }] }, { atMs: 4000, text: 'Bye.' }];
+  const subs = buildSubtitles({ cues, introS: 0, totalS: 8, speech: [[1.3, 2.2], [4.4, 5]] });
+  assert.equal(subs[0].start, 1);
+  assert.equal(subs[1].start, 4.4);
+});

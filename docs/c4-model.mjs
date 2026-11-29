@@ -610,7 +610,9 @@ const cPublish = mk(pkgContainers, 'container', 'Publisher', 'publish.mjs · Nod
   '--approved. Uploads it to each app destination: the Drive folder (a new revision when it was published ' +
   'before, so the link stays) and the YouTube channel (once; a new video only with --replace-youtube), ' +
   'records the publication in the video state and prints the Jira comment for Claude to post. subtitles writes ' +
-  'a timed English .srt from the narration and card voices, snapped to the speech in the final audio.');
+  'a timed English .srt from the narration and card voices, snapped to the speech in the voice-only track ' +
+  '(the music bed fills the pauses of the final mix); an explainer line, and each piece of a long one, is ' +
+  'placed on its spoken words from the voiceover word times.');
 const cMemory = mk(pkgContainers, 'container', 'Memory', 'memory.mjs · Node.js + @getzep/zep-cloud',
   'Bookkeeping for project memory: finds the source of each app from .env, diffs a remote listing against ' +
   'the sync lock next to the catalog (files older than the catalog are its baseline), merges new features into ' +
@@ -1593,17 +1595,25 @@ const pkgVoiceover = pkg(
   'Inside voiceover.mjs. The voice and its cache are tts.mjs, shared with the narrator and the cards.',
 );
 const oParse = mk(pkgVoiceover, 'component', 'Script reader', 'voiceover.mjs parseScript',
-  'Sections with their holds, markers at the next spoken word, shown and spoken forms, sentences; ' +
-  'refuses a repeated section or marker.');
+  'Sections with their holds and tones, markers at the next spoken word, shown and spoken forms, sentences; ' +
+  'refuses a repeated section or marker, or an unknown option.');
 const oVoice = mk(pkgVoiceover, 'component', 'Timed voice', 'tts.mjs speakTimed',
   'One clip per sentence from the cache, or voiced with the time of every character (ElevenLabs ' +
-  'with-timestamps) and cached beside it; the breath before the first word trimmed and the times shifted.');
+  'with-timestamps) and cached beside it; the breath before the first word trimmed and the times shifted. ' +
+  'Each section is voiced with its tone (its TTS_TONE_ setting over the base delivery settings), every tone ' +
+  'checked before the first call; the settings are part of the cache key.');
 const oWords = mk(pkgVoiceover, 'component', 'Word timer', 'voiceover.mjs timeWords',
   'Character times to words; when they do not line up with the script, or the provider gives none, ' +
   'the words share the span by their letters.');
 const oPlan = mk(pkgVoiceover, 'component', 'Timeline', 'voiceover.mjs planTimeline',
   'A lead, a pause between sentences and a longer one between sections, holds after; the time of every ' +
   'section, marker, word and sentence on the video clock. Also the estimate with no voice.');
+const oDesign = mk(pkgVoiceover, 'component', 'Voice designer', 'voice-design.mjs',
+  'Makes a more expressive voice for a video: asks ElevenLabs voice design (or remix, for a voice the ' +
+  'account owns) for three previews reading the video script, saves them with what made them, and ' +
+  'creates the one picked, printing the voice id for the manifest. Delivery settings (model, stability, ' +
+  'style, speed) are per video and part of each line cache key; a section marked with a tone (setup, ' +
+  'highlight) is voiced with that tone settings over them.');
 const oMix = mk(pkgVoiceover, 'component', 'Track mixer', 'ffmpeg ebur128 + amix + loudnorm',
   'Puts every clip on a common level, places it, and sets the track to -16 LUFS like the narrator.');
 const dL3voiceover = diagram(pkgVoiceover, 'c4-l3-voiceover',
@@ -1611,7 +1621,8 @@ const dL3voiceover = diagram(pkgVoiceover, 'c4-l3-voiceover',
   'Level 3, container "8e · Voiceover".',
   { macro: 'Container_Boundary', name: '8e · Voiceover' });
 {
-  const [vParse, vVoice, vWords, vPlan, vMix] = grid(dL3voiceover, [oParse, oVoice, oWords, oPlan, oMix], { cols: 2 });
+  const [vParse, vVoice, vWords, vPlan, vMix, vDesign] = grid(dL3voiceover, [oParse, oVoice, oWords, oPlan, oMix, oDesign], { cols: 2 });
+  link(dL3voiceover, pkgVoiceover, vDesign, vVoice, 'Its voice id, set per video, voices');
   const [vExplainers, vCache, vApi, vFfmpeg, vWork] = column(dL3voiceover, [dExplainers, dTts, ttsApi, ffmpeg, dWork], { dy: 150 });
   link(dL3voiceover, pkgVoiceover, vExplainers, vParse, 'script.md to');
   link(dL3voiceover, pkgVoiceover, vParse, vVoice, 'Sentences to');

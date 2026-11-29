@@ -25,6 +25,7 @@
 //   { "name": "x", "flow": "input/x.flow", "title": "...",
 //     "look": "sketch3d", "theme": "light", "transition": 0.5, "camera": { ... },
 //     "sections": [ { "id": "hook", "say": "Before ... [#register] ...", "hold": 0,
+//                     "tone": "setup",          // optional: voiced with TTS_TONE_SETUP
 //                     "sources": ["the doc or page that backs it"] } ],
 //     "shots": [ { "id": "hook", "sections": ["hook"], ...a shot of explainer.json } ] }
 //
@@ -72,6 +73,7 @@ export function generate(sb, { storyboardPath = 'storyboard.json', flowText = nu
     ids.add(s.id);
     if (!s.say && !(s.hold > 0)) throw new Error(`explainer-author: section "${s.id}" says nothing and holds nothing`);
     if (!Array.isArray(s.sources) || !s.sources.length) throw new Error(`explainer-author: section "${s.id}" names no sources; every claim comes from one`);
+    if (s.tone != null && !/^[a-z][\w-]*$/.test(s.tone)) throw new Error(`explainer-author: section "${s.id}" tone must be a lowercase name (setup, highlight)`);
   });
   // shots cover the sections, each once, in order
   const covered = sb.shots.flatMap((sh) => {
@@ -91,7 +93,8 @@ export function generate(sb, { storyboardPath = 'storyboard.json', flowText = nu
     '',
   ];
   for (const s of sb.sections) {
-    lines.push(`## ${s.id}${s.hold ? ` {hold=${s.hold}}` : ''}`);
+    const opts = [s.hold ? `hold=${s.hold}` : '', s.tone ? `tone=${s.tone}` : ''].filter(Boolean);
+    lines.push(`## ${s.id}${opts.length ? ` {${opts.join(' ')}}` : ''}`);
     if (s.say) lines.push(s.say);
     lines.push('');
   }

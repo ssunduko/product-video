@@ -32,7 +32,85 @@ export function avatarEnabled() {
   throw new Error(`DEMO_AVATAR must be on or off, got "${process.env.DEMO_AVATAR}"`);
 }
 
-export function pickProvider() {
+// ---- delivery: the model and voice settings a line is spoken with ----
+// ElevenLabs only. TTS_MODEL picks the model (eleven_multilingual_v2 by default;
+// eleven_v3 is the expressive one); TTS_STABILITY (0-1, 0.5: lower is more
+// emotional, higher more even), TTS_SIMILARITY (0-1, 0.75), TTS_STYLE (0-1, 0:
+// more of the voice's own style) and TTS_SPEED (0.5-2, 1) shape the delivery.
+// TTS_CONTEXT=on sends each line with the lines around it, so a sentence voiced
+// on its own still sounds like part of one read. Set them per video in a
+// manifest's env.
+export const DELIVERY_DEFAULTS = Object.freeze({ model: 'eleven_multilingual_v2', stability: 0.5, similarity: 0.75, style: 0, speed: 1, context: false });
+
+export function deliverySettings(env = process.env) {
+  const num = (name, def, lo, hi) => {
+    const raw = env[name];
+    if (raw == null || String(raw).trim() === '') return def;
+    const n = Number(raw);
+    if (!(n >= lo && n <= hi)) throw new Error(`${name} must be a number from ${lo} to ${hi}, got "${raw}"`);
+    return n;
+  };
+  const ctx = String(env.TTS_CONTEXT ?? '').trim().toLowerCase();
+  if (!['', 'on', 'off'].includes(ctx)) throw new Error(`TTS_CONTEXT must be on or off, got "${env.TTS_CONTEXT}"`);
+  return {
+    model: String(env.TTS_MODEL ?? '').trim() || DELIVERY_DEFAULTS.model,
+    stability: num('TTS_STABILITY', DELIVERY_DEFAULTS.stability, 0, 1),
+    similarity: num('TTS_SIMILARITY', DELIVERY_DEFAULTS.similarity, 0, 1),
+    style: num('TTS_STYLE', DELIVERY_DEFAULTS.style, 0, 1),
+    speed: num('TTS_SPEED', DELIVERY_DEFAULTS.speed, 0.5, 2),
+    context: ctx === 'on',
+  };
+}
+
+// What sets a clip's sound apart beyond voice and text, for its cache key:
+// nothing at the defaults (so every clip cached before these settings keeps its
+// key), else the model and each setting.
+export function deliveryKey(d) {
+  const D = DELIVERY_DEFAULTS;
+  if (d.model === D.model && d.stability === D.stability && d.similarity === D.similarity && d.style === D.style && d.speed === D.speed && !d.context) return '';
+  return `|${d.model}|st${d.stability}|si${d.similarity}|sy${d.style}|sp${d.speed}${d.context ? '|ctx' : ''}`;
+}
+
+// The JSON body of an ElevenLabs text-to-speech call. At the defaults it is the
+// body this pipeline always sent.
+export function elevenBody(text, d, ctx = {}) {
+  const voice_settings = { stability: d.stability, similarity_boost: d.similarity };
+  if (d.style !== 0) voice_settings.style = d.style;
+  if (d.speed !== 1) voice_settings.speed = d.speed;
+  const body = { text, model_id: d.model, voice_settings };
+  if (d.context && ctx.previous) body.previous_text = ctx.previous;
+  if (d.context && ctx.next) body.next_text = ctx.next;
+  return body;
+}
+
+// ---- tone: a named set of delivery settings for one kind of step ----
+// A script section marked {tone=highlight} is read with TTS_TONE_HIGHLIGHT over
+// the base settings: comma-separated key=value pairs, keys model, stability,
+// similarity, style and speed, e.g. "stability=0.35,style=0.35,speed=1.04".
+// Returns the environment overrides; an undefined tone is an error, never a
+// silently flat read.
+const TONE_KEYS = { model: 'TTS_MODEL', stability: 'TTS_STABILITY', similarity: 'TTS_SIMILARITY', style: 'TTS_STYLE', speed: 'TTS_SPEED' };
+export function toneEnv(tone, env = process.env) {
+  if (!tone) return {};
+  const name = `TTS_TONE_${String(tone).toUpperCase().replace(/-/g, '_')}`;
+  const raw = String(env[name] ?? '').trim();
+  if (!raw) throw new Error(`tone "${tone}" is not defined: set ${name} (e.g. "stability=0.35,style=0.35,speed=1.04") in .env or the manifest env`);
+  const out = {};
+  for (const pair of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = pair.match(/^([a-z]+)\s*=\s*(\S+)$/);
+    if (!m || !TONE_KEYS[m[1]]) throw new Error(`${name}: "${pair}" must be key=value with a key from ${Object.keys(TONE_KEYS).join(', ')}`);
+    out[TONE_KEYS[m[1]]] = m[2];
+  }
+  deliverySettings({ ...env, ...out }); // checks the values now
+  return out;
+}
+
+// The ElevenLabs API, or a stand-in (ELEVENLABS_API_BASE, for the tests).
+export const elevenBase = () => (process.env.ELEVENLABS_API_BASE || 'https://api.elevenlabs.io').replace(/\/$/, '');
+
+// env: where the delivery settings come from (a tone's overrides on top of
+// process.env); the voice and keys always come from process.env.
+export function pickProvider(env = process.env) {
   const avatar = avatarEnabled();
   const avatarVoice = process.env.DEMO_AVATAR_VOICE || null;
   if (avatar && !avatarVoice) {
@@ -59,20 +137,19 @@ export function pickProvider() {
       throw new Error(`${avatar ? 'DEMO_AVATAR is on' : 'DEMO_TTS=elevenlabs'} but ELEVENLABS_API_KEY is not set`);
     }
     const voice = voiceOverride || '21m00Tcm4TlvDq8ikWAM';
+    const delivery = deliverySettings(env);
     return {
       name,
       voice,
-      async render(text) {
+      delivery,
+      deliveryKey: deliveryKey(delivery),
+      async render(text, ctx = {}) {
         const res = await fetch(
-          `https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`,
+          `${elevenBase()}/v1/text-to-speech/${voice}?output_format=mp3_44100_128`,
           {
             method: 'POST',
             headers: { 'xi-api-key': key, 'content-type': 'application/json' },
-            body: JSON.stringify({
-              text,
-              model_id: 'eleven_multilingual_v2',
-              voice_settings: { stability: 0.5, similarity_boost: 0.75 },
-            }),
+            body: JSON.stringify(elevenBody(text, delivery, ctx)),
           },
         );
         if (!res.ok) {
@@ -89,17 +166,13 @@ export function pickProvider() {
       },
       // The same voice and settings, with the time of every character, so a
       // stage can cue on a spoken word. Returns { audio, alignment }.
-      async renderTimed(text) {
+      async renderTimed(text, ctx = {}) {
         const res = await fetch(
-          `https://api.elevenlabs.io/v1/text-to-speech/${voice}/with-timestamps?output_format=mp3_44100_128`,
+          `${elevenBase()}/v1/text-to-speech/${voice}/with-timestamps?output_format=mp3_44100_128`,
           {
             method: 'POST',
             headers: { 'xi-api-key': key, 'content-type': 'application/json' },
-            body: JSON.stringify({
-              text,
-              model_id: 'eleven_multilingual_v2',
-              voice_settings: { stability: 0.5, similarity_boost: 0.75 },
-            }),
+            body: JSON.stringify(elevenBody(text, delivery, ctx)),
           },
         );
         if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -230,12 +303,7 @@ export function spokenForm(text, map = process.env.TTS_PRONOUNCE) {
 export async function speak(provider, shownText) {
   fs.mkdirSync(CACHE, { recursive: true });
   const text = spokenForm(shownText);
-
-  const hash = crypto
-    .createHash('sha256')
-    .update(`${provider.name}|${provider.voice}|${text}`)
-    .digest('hex')
-    .slice(0, 16);
+  const hash = clipKey(provider, text);
 
   const raw = path.join(CACHE, `${hash}.mp3`);
   const cached = fs.existsSync(raw);
@@ -249,10 +317,17 @@ export async function speak(provider, shownText) {
   return { file, cached, trimmedMs };
 }
 
-// The cache key of a line: provider, voice and the spoken text.
-export function clipKey(provider, spokenText) {
-  return crypto.createHash('sha256').update(`${provider.name}|${provider.voice}|${spokenText}`).digest('hex').slice(0, 16);
+// The cache key of a line: provider, voice and the spoken text, plus the
+// delivery when it is not the default, and the lines around it when they are
+// sent with it (TTS_CONTEXT). Every stage that looks a clip up uses this.
+export function clipKey(provider, spokenText, ctx = {}) {
+  const around = provider.delivery?.context ? `|<${ctx.previous ?? ''}|${ctx.next ?? ''}>` : '';
+  return crypto.createHash('sha256').update(`${provider.name}|${provider.voice}|${spokenText}${provider.deliveryKey ?? ''}${around}`).digest('hex').slice(0, 16);
 }
+
+// The cache key of a line as it is shown (TTS_PRONOUNCE applied first), for the
+// stages that only look clips up.
+export const shownClipKey = (provider, shownText) => clipKey(provider, spokenForm(shownText));
 
 // Like speak(), with the time of every character of the spoken text when the
 // provider gives it (ElevenLabs), saved beside the clip as <key>.align.json and
@@ -260,19 +335,21 @@ export function clipKey(provider, spokenText) {
 // rendered once more, timed. Returns { file, cached, trimmedMs, text, alignment }:
 // alignment is { characters, starts, ends } in seconds of the trimmed file, or
 // null when the provider has no timing.
-export async function speakTimed(provider, shownText) {
+export async function speakTimed(provider, shownText, around = {}) {
   fs.mkdirSync(CACHE, { recursive: true });
   const text = spokenForm(shownText);
-  const key = clipKey(provider, text);
+  // the lines around it, spoken (only sent and keyed with TTS_CONTEXT=on)
+  const ctx = { previous: around.previous && spokenForm(around.previous), next: around.next && spokenForm(around.next) };
+  const key = clipKey(provider, text, ctx);
   const raw = path.join(CACHE, `${key}.mp3`);
   const alignFile = path.join(CACHE, `${key}.align.json`);
   let cached = fs.existsSync(raw) && (fs.existsSync(alignFile) || !provider.renderTimed);
   if (!cached) {
     if (provider.renderTimed) {
-      const { audio, alignment } = await provider.renderTimed(text);
+      const { audio, alignment } = await provider.renderTimed(text, ctx);
       fs.writeFileSync(raw, audio);
       fs.writeFileSync(alignFile, JSON.stringify(alignment));
-    } else fs.writeFileSync(raw, await provider.render(text));
+    } else fs.writeFileSync(raw, await provider.render(text, ctx));
   }
   const file = trimHead(raw);
   const trimmedMs = file === raw ? 0 : Math.round((audioDuration(raw) - audioDuration(file)) * 1000);

@@ -637,13 +637,37 @@ function splitEven(sentence, max) {
   return out.filter(Boolean);
 }
 
-export function chunkLine(text, start, end, max = 84) {
+// words (optional): the spoken words' times on the final timeline, in order. With
+// them each piece starts on its first word and ends on its last (a piece's first
+// shown word is matched to the spoken word at the same share of the line, so
+// "3PM" shown against "three P M" spoken still lines up); without them the
+// line's time is shared out by text length.
+export function chunkLine(text, start, end, max = 84, words = null) {
   const sentences = String(text).trim().match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
   const pieces = [];
   for (const s of sentences.flatMap((x) => splitEven(x, max))) {
     // short neighbours share a subtitle
     if (pieces.length && `${pieces.at(-1)} ${s}`.length <= max && (pieces.at(-1).length < max / 2 || s.length < max / 2)) pieces[pieces.length - 1] = `${pieces.at(-1)} ${s}`;
     else pieces.push(s);
+  }
+  if (words?.length && pieces.length > 1) {
+    const count = (x) => x.split(/\s+/).filter(Boolean).length;
+    const n = pieces.reduce((a, x) => a + count(x), 0);
+    // the spoken word at the same share of the line as shown word number i
+    const at = (i) => words[Math.max(0, Math.min(words.length - 1, Math.round((i * words.length) / n)))];
+    let k = 0;
+    const firsts = pieces.map((x) => {
+      const w = at(k);
+      k += count(x);
+      return w;
+    });
+    return pieces.map((x, i) => {
+      const a = i === 0 ? start : Math.max(start, firsts[i].start);
+      const next = i + 1 < pieces.length ? Math.max(start, firsts[i + 1].start) : end;
+      const lastWord = at(pieces.slice(0, i + 1).reduce((c, y) => c + count(y), 0) - 1);
+      const b = i + 1 < pieces.length ? Math.min(next - 0.02, Math.max(lastWord.end, a + 0.5)) : end;
+      return { start: a, end: Math.max(b, a + 0.3), text: x };
+    });
   }
   const total = pieces.reduce((a, x) => a + x.length, 0) || 1;
   let t = start;
@@ -700,7 +724,11 @@ export function buildSubtitles(ctx) {
       utter.push({ at: nearest(card.sec.start + (ctx.lead ?? 1), 1), text: card.sec.headline });
       if (card.offset != null) offset = card.offset;
     }
-    utter.push({ at: nearest(map(c.atMs) + offset), text: c.text });
+    // a line with word times is already exact: only a line without them is snapped
+    const at = c.words?.length ? map(c.atMs) + offset : nearest(map(c.atMs) + offset);
+    // a cue's word times (an explainer's voiceover) move with it onto the final timeline
+    const words = c.words?.length ? c.words.map((w) => ({ start: w.start - c.atMs / 1000 + at, end: w.end - c.atMs / 1000 + at })) : null;
+    utter.push({ at, text: c.text, words });
   }
   if (ctx.outroText && ctx.outroS) utter.push({ at: nearest(ctx.totalS - ctx.outroS + (ctx.lead ?? 1), 2), text: ctx.outroText });
   utter.sort((a, b) => a.at - b.at);
@@ -710,7 +738,7 @@ export function buildSubtitles(ctx) {
     // the end of the last stretch of speech that starts before the next utterance
     const last = speech.filter((s) => s[0] >= u.at - 0.05 && s[0] < nextAt - 0.05).pop();
     const end = Math.min(last ? last[1] : nextAt, nextAt - 0.05);
-    out.push(...chunkLine(u.text, u.at, Math.max(end, u.at + 1)));
+    out.push(...chunkLine(u.text, u.at, Math.max(end, u.at + 1), 84, u.words));
   }
   return out;
 }
@@ -757,8 +785,18 @@ const spokenCard = (text) => {
 function subtitles(name) {
   const manifest = readJson(path.join(ROOT, 'videos', `${name}.json`), null) ?? fail(`no videos/${name}.json`);
   const file = path.resolve(ROOT, manifest.output ?? `out/${name}.mp4`);
+  const { cues, out, total } = writeSubtitles(name, manifest, file);
+  console.log(`${name}: ${cues.length} subtitles, ${srtTime(cues[0]?.start ?? 0)} to ${srtTime(cues.at(-1)?.end ?? total)} -> ${path.relative(ROOT, out)}`);
+}
+
+// the subtitles of a built video (file, with <dir>/<name>/build.json beside it),
+// written to <dir>/<name>.srt; returns the cues
+export function writeSubtitles(name, manifest, file) {
   const build = readJson(path.join(path.dirname(file), name, 'build.json'), null) ?? fail(`no build record for ${name}: build it first`);
-  const { spans: speech, total } = speechSpans(file);
+  // speech onsets from the voice alone when the music was mixed in afterwards:
+  // under a music bed the quiet between lines is not silence
+  const voiceOnly = file.replace(/\.mp4$/, '.nomusic.mp4');
+  const { spans: speech, total } = speechSpans(fs.existsSync(voiceOnly) ? voiceOnly : file);
   const all = [];
   for (const [i, part] of build.parts.entries()) {
     const dir = path.dirname(part.file);
@@ -776,6 +814,15 @@ function subtitles(name) {
     const base = part.startS ?? 0;
     const local = speech.filter(([a]) => a >= base && a < part.endS).map(([a, b]) => [a - base, b - base]);
     const cues = readJson(cuesFile, []);
+    // an explainer's voiceover times every word: give each cue its own words
+    const timing = readJson(path.join(dir, 'voice', 'timing.json'), null);
+    if (timing?.words?.length && cuesFile.endsWith(path.join('voice', 'narration.json'))) {
+      cues.forEach((c, k) => {
+        const a = c.atMs / 1000 - 0.05;
+        const b = cues[k + 1] ? cues[k + 1].atMs / 1000 - 0.05 : Infinity;
+        c.words = timing.words.filter((w) => w.start >= a && w.start < b);
+      });
+    }
     const sections = sec.map((x, k) => ({ ...x, line: lines[k] }));
     const subs = buildSubtitles({
       cues,
@@ -794,7 +841,7 @@ function subtitles(name) {
   }
   const out = path.join(path.dirname(file), `${name}.srt`);
   fs.writeFileSync(out, toSrt(all));
-  console.log(`${name}: ${all.length} subtitles, ${srtTime(all[0]?.start ?? 0)} to ${srtTime(all.at(-1)?.end ?? total)} -> ${path.relative(ROOT, out)}`);
+  return { cues: all, out, total };
 }
 
 function jira(name, o) {
