@@ -334,6 +334,53 @@ Learned building music.mjs and diagram.mjs (2026-11-18).
   from another repo was blocked until the user said yes; vendor it with its
   licence and a note of the commit (pipeline/vendor/README.md).
 
+## Explainers
+
+Learned making the first explainer (2026-11-28 to 11-29): five builds and four
+visual reviews before a PASS the user took.
+- **Show the look before a full build.** The hand-drawn 3D look was built,
+  voiced and reviewed before the user saw it, and was rejected ("terrible").
+  The reference videos the user had all along set the look. Ask for references
+  first, then render stills of two shots (a diagram and a list) and get a yes
+  before rebuilding a three-minute video (about 10 minutes a build).
+- **Follow the recording pattern from the start.** The pilot skipped the flow
+  and wrote the script and shots by hand; the user asked for the flow, a
+  generated script and a sidecar. Every later change went flow -> storyboard ->
+  generate, and `--check` caught nothing because nothing was edited by hand.
+- **What is shown and what is said must match, both ways and in order.** The
+  reviews caught a tile never spoken ("proxy"), a list item never spoken ("debt
+  collection"), a list ticking in a different order from the voice, a mark that
+  landed 2.5 s before its words, and a caption on screen before it was said.
+  Cue every element on the marker of the words that name it.
+- **The recap's hold is eaten by the dissolves.** A section dissolve and the
+  0.75 s crossfade into the outro card take about 1.25 s of any hold. A 1.5 s
+  hold showed the recap clear for 0.3 s. A closing line over the recap fixed it
+  and filled the silence.
+- **Images decode asynchronously.** With @napi-rs/canvas, an `Image` given a
+  buffer reports its size at once but draws nothing until decoded: the logo
+  silently drew an empty block. `preloadImages` loads them first, and drawing a
+  node whose image was not loaded throws.
+- **qa.mjs clears its `--frames` folder.** The layout report and stills written
+  into the part's `qa/` folder were deleted by the gate that ran after them.
+  Keep other outputs out of a qa folder.
+- **The layout gate needs the parts of a node, not their union.** A caption
+  wider than its icon made a wide box that flagged a label beside the icon; a
+  title wider than its panel passed until the gate measured titles too.
+- **Anchor icons on the icon.** Placing nodes by their whole box (icon and
+  label) put icons with two-line labels higher than their neighbours; arrows
+  between them slanted. In the icons look a manual `y` is now the icon's centre.
+  Converting old positions exactly kept their old raggedness: set each row to
+  one `y` by hand.
+- **Only changed sentences bill.** Voicing is cached per sentence: a rebuild
+  after a one-line change voiced one sentence. Look at drafts on
+  `voiceover.mjs --estimate` timing for free.
+- **Render time.** About 1x to 2.5x real time at 1080p; a frame where nothing
+  moves is drawn once. Camera moves and cascading list letters are drawn every
+  frame.
+- **Explainers publish with hand-written chapters.** No section cards means no
+  automatic chapters; the description's chapters came from the narration
+  timing, with the intro and the opening line merged to reach 10 s.
+
 ## Files
 
 - **Edit files with an editor, not `sed -i`, on Windows.** `sed -i` rewrote

@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDestinations, youtubeMeta, channelMatches, chapters, timestamp, thumbnailPath } from '../../publish.mjs';
@@ -117,4 +118,16 @@ test('subtitles: SRT times, balanced chunks, lines snapped to speech after each 
     ['First, callbacks.', 34.2, 36.1],
   ]);
   assert.match(toSrt(subs), /^1\n00:00:01,020 --> 00:00:04,500\nAcme Update\. Big news\n/);
+});
+
+test('an explainer part gives its card copy from the manifest, so the description is not empty', async () => {
+  const { videoContext: ctxOf, youtubeMeta: meta } = await import('../../publish.mjs');
+  const manifest = { title: 'An explainer', parts: [{ name: 'x', explainer: 'explainers/x', intro: 'An explainer | How it all fits together', outro: 'Thanks for watching | Questions? Reach out | help@example.com' }] };
+  // no build record: a context from the manifest alone
+  const ctx = ctxOf('x', manifest, path.join(os.tmpdir(), 'pv-no-such-build', 'x.mp4'));
+  assert.equal(ctx.intro, manifest.parts[0].intro);
+  assert.equal(ctx.outro, manifest.parts[0].outro);
+  const y = meta(manifest, 'x', ctx);
+  assert.match(y.description, /^How it all fits together/);
+  assert.match(y.description, /Questions\? Reach out: help@example\.com$/);
 });

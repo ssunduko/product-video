@@ -1,0 +1,31 @@
+# Explainer flow: the public example. Everything in it is invented.
+# input/<name>.flow -> explainers/<name>/storyboard.json -> generated script.md
+# + explainer.json + explainer.provenance.json (node pipeline/explainer-author.mjs).
+
+name: example-review
+type: explainer
+title: How a request gets approved
+description: an invented approval flow that shows every explainer feature
+
+sources:
+- invented for the example; no real company, person or data
+
+intro: How a request gets approved | An example explainer
+outro: Thanks for watching | Questions? Reach out | help@example.com
+
+# Look: 3D hand-drawn blocks; one split shot with a check-marked list.
+
+Scenes:
+
+1. Ask
+   Show a new request with a "Pending" tag.
+   Say: A new request comes in, and someone has to approve it.
+
+2. The path
+   Show Team, then Your app, the Review queue and the Reviewer, each joined by an arrow, inside one band; "Approved" on the reviewer; a dashed loop back for fixes.
+   Say: The team sends its details to your app, which submits them to the review queue and shares them with a reviewer. When it is approved, it is done. If not, it is fixed and resubmitted.
+
+3. What a good request has (split)
+   Left: the Your app block.
+   Right, ticked one by one: A clear title; Who it is for; Why it matters. Crossed: Missing details.
+   Say: A good request has a clear title, says who it is for and why it matters. Missing details send it back.

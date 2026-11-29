@@ -21,9 +21,19 @@
 //       { "name": "admin", "script": "scripts/x-admin.demo",
 //         "before": "what must be true before this take (printed)",
 //         "inserts": [ ... ] },                // optional stills after a card (inserts.mjs)
+//       { "name": "how", "explainer": "explainers/x",   // an explainer part: no recording
+//         "intro": "Headline | Subhead",                // optional cards, as in a script
+//         "outro": "Thanks for watching | ... | help@example.com" },
 //       ...
 //     ]
 //   }
+//
+// An explainer part checks that explainers/x/script.md and explainer.json are
+// what its storyboard.json generates (explainer-author.mjs --check), voices
+// explainers/x/script.md (voiceover.mjs), renders
+// explainers/x/explainer.json on that timing with the layout gate and review
+// stills (explainer.mjs), adds its cards (cards.mjs) and is gated by qa.mjs like
+// any other part, then joins with the rest.
 //
 // Parts record in the listed order, each into out/<name>/<part>/ (DEMO_OUT), so
 // no take overwrites another's stage files. A part's target, profile, intro and
@@ -136,10 +146,39 @@ const results = [];
 for (const [i, part] of M.parts.entries()) {
   const dir = path.join(BUILD, part.name);
   const deliverable = path.join(dir, part.inserts?.length ? INSERTED : 'final-narrated-tight-carded.mp4');
-  const fallback = path.join(dir, 'final-narrated-tight.mp4');
+  const fallback = path.join(dir, part.explainer ? 'explainer.mp4' : 'final-narrated-tight.mp4');
   const skip = opt.joinOnly || (opt.only && opt.only !== part.name);
 
-  if (!skip) {
+  if (!skip && part.explainer) {
+    if (part.script || part.inserts?.length) fail(`part "${part.name}": an explainer part has no script or inserts`);
+    const src = path.resolve(ROOT, part.explainer);
+    for (const f of ['storyboard.json', 'script.md', 'explainer.json']) if (!fs.existsSync(path.join(src, f))) fail(`part "${part.name}": no ${path.relative(ROOT, path.join(src, f))} (explainers are generated: node explainer-author.mjs <storyboard.json>)`);
+    fs.mkdirSync(dir, { recursive: true });
+    const env = { ...(M.env ?? {}), DEMO_OUT: dir };
+    const voice = path.join(dir, 'voice');
+    console.log(`\n===== part ${i + 1}/${M.parts.length}: ${part.name} (explainer ${part.explainer}) -> ${path.relative(ROOT, dir)}`);
+    const cards = [...(part.intro ? ['--intro', part.intro] : []), ...(part.outro ? ['--outro', part.outro] : [])];
+    const steps = [
+      // the script and shots must be what the storyboard generates, from the current flow
+      ['provenance', ['explainer-author.mjs', '--check', path.join(src, 'storyboard.json')]],
+      ['voiceover', ['voiceover.mjs', path.join(src, 'script.md'), '-o', voice]],
+      ['explainer', ['explainer.mjs', path.join(src, 'explainer.json'), '--timing', path.join(voice, 'timing.json'),
+        '--audio', path.join(voice, 'narration.m4a'), '-o', path.join(dir, 'explainer.mp4'),
+        // not in qa/: qa.mjs clears that folder before it writes its own stills
+        '--check', path.join(dir, 'layout.json'), '--stills', path.join(dir, 'stills')]],
+      ...(cards.length ? [['cards', ['cards.mjs', path.join(dir, 'explainer.mp4'), '-o', deliverable, '--no-sections', ...cards]]] : []),
+    ];
+    if (!cards.length && fs.existsSync(deliverable)) fs.rmSync(deliverable); // no cards now: an old carded file must not win
+    for (const [label, args] of steps) {
+      if (run(`${part.name} ${label}`, args, env) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}`);
+    }
+    const file = cards.length ? deliverable : fallback;
+    const qa = run(`${part.name} qa`, ['qa.mjs', '--video', file, '--cues', 'none', '--frames', path.join(dir, 'qa')], env);
+    if (qa !== 0 && opt.gate) {
+      fail(`part "${part.name}" failed the quality gate. Report: ${path.relative(ROOT, path.join(dir, 'qa', 'qa.json'))}. ` +
+        'Fix the script or the shots and rerun with --only ' + part.name, 'qa-fail');
+    }
+  } else if (!skip) {
     if (!part.script) fail(`part "${part.name}" has no script`);
     const script = path.resolve(ROOT, part.script);
     fs.mkdirSync(dir, { recursive: true });
