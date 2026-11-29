@@ -292,6 +292,9 @@ Learned on a booking-agent video that took five takes (2026-11-17).
   Manage permissions → Invite new users, as Manager or Owner; only an owner
   sees that page), or until the owner runs the sign-in on this machine. A
   quick test: the account sees the channel on its own brandaccounts page.
+- **Publish to Drive while YouTube is blocked** by running `upload --approved`
+  with `PUBLISH_YOUTUBE_CHANNEL=` blank: with it set, the check refuses the whole
+  upload. Then give the YouTube spec for a hand upload (2026-11-29).
 - **A hand upload needs the spec, not just `check`.** Give the person every
   field: file paths (video, thumbnail, .srt), title, description, tags,
   category, audience, altered content, language, subtitles, visibility.
@@ -390,6 +393,13 @@ visual reviews before a PASS the user took.
   lost their escaped apostrophes and broke `docs/c4-model.mjs` (2026-11-18).
   Normalise to `\n` before matching and restore CRLF after, keep apostrophes
   out of C4 strings, or use the Edit tool.
+- **Three more ways a scripted edit goes wrong** (2026-11-29). `String.replace`
+  reads `$&`, `$'` and `$`+backtick in the replacement text, so a replacement holding
+  template code silently came out wrong: pass a function (`s.replace(a, () => b)`).
+  A regex inside a single-quoted `node -e` lost its backslashes (`\+` became `+`).
+  And Git Bash's `grep -c $'\r'` printed 0 on a file the working copy had as CRLF
+  (`core.autocrlf`): check line endings from node, not grep. Write the edit script
+  to a file, or use the Edit tool, for anything with quotes, `$` or backslashes.
 - **An agent file must start with `---`.** `.claude/agents/video-qa.md` began
   with a corrupted line (`++++…---`), so its frontmatter never parsed and the
   agent never loaded; it went unnoticed for a week (fixed 2026-11-18).
