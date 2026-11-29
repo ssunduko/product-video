@@ -173,7 +173,7 @@ export function thumbnailPath(template, name) {
 // what the built video says about itself: its first part's intro and outro card
 // copy, the section cards of every part placed on the joined timeline, the
 // intro title card image and when it was built
-function videoContext(name, manifest, file) {
+export function videoContext(name, manifest, file) {
   const build = readJson(path.join(path.dirname(file), name, 'build.json'), null);
   const parts = build?.parts ?? [];
   const sections = [];
@@ -185,6 +185,12 @@ function videoContext(name, manifest, file) {
   let outro = null;
   let avatar = false;
   for (const [i, part] of (manifest.parts ?? []).entries()) {
+    // an explainer part keeps its card copy in the manifest, not in a script
+    if (part.explainer) {
+      if (i === 0 && part.intro) intro = part.intro;
+      if (part.outro) outro = part.outro;
+      continue;
+    }
     const f = part.script && path.resolve(ROOT, part.script);
     if (!f || !fs.existsSync(f)) continue;
     const { meta } = parseScript(fs.readFileSync(f, 'utf8'), { file: f });
@@ -756,10 +762,11 @@ function subtitles(name) {
   const all = [];
   for (const [i, part] of build.parts.entries()) {
     const dir = path.dirname(part.file);
-    const cuesFile = [path.join(dir, 'cut.mp4.narration.json'), path.join(dir, 'raw.mp4.narration.json')].find((f) => fs.existsSync(f)) ?? fail(`part ${part.part}: no narration cues`);
+    // an explainer part's cues are its voiceover's (voice/narration.json)
+    const cuesFile = [path.join(dir, 'cut.mp4.narration.json'), path.join(dir, 'raw.mp4.narration.json'), path.join(dir, 'voice', 'narration.json')].find((f) => fs.existsSync(f)) ?? fail(`part ${part.part}: no narration cues`);
     const tight = fs.readdirSync(dir).find((f) => f.endsWith('-tight.mp4.timemap.json'));
     const mp = manifest.parts?.[i];
-    const { meta } = mp?.script ? parseScript(fs.readFileSync(path.resolve(ROOT, mp.script), 'utf8')) : { meta: {} };
+    const { meta } = mp?.script ? parseScript(fs.readFileSync(path.resolve(ROOT, mp.script), 'utf8')) : { meta: { intro: mp?.intro, outro: mp?.outro } };
     const cards = path.join(dir, 'cards');
     const introS = fs.existsSync(path.join(cards, 'intro.mp4')) ? durationOf(path.join(cards, 'intro.mp4')) : 0;
     const outroS = fs.existsSync(path.join(cards, 'outro.mp4')) ? durationOf(path.join(cards, 'outro.mp4')) : 0;

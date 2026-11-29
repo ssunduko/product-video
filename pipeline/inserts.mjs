@@ -25,7 +25,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createCanvas, loadImage, ImageData } from '@napi-rs/canvas';
 import { OUT } from './paths.mjs';
-import { renderDiagram, normaliseDiagram } from './diagram.mjs';
+import { renderDiagram, normaliseDiagram, preloadImages } from './diagram.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -231,6 +231,7 @@ async function main(argv) {
     for (const im of ins.images) {
       if (!im.diagram) continue;
       const out = path.join(plateDir, `${path.basename(im.diagram).replace(/.diagram.json$|.json$/, '')}-step-${im.step}.png`);
+      await preloadImages(readDiagram(im.diagram).spec);
       fs.writeFileSync(out, renderDiagram(readDiagram(im.diagram).spec, { width: v.width, height: v.height, step: im.step }).canvas.toBuffer('image/png'));
       im.file = path.relative(ROOT, out);
     }

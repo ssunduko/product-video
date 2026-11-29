@@ -40,6 +40,18 @@ never edit the generated files. `node pipeline/author.mjs --check` (pre-commit
 and CI) fails while they disagree. Define each selector once in the trace's
 `selectors` table and refer to it by name from the steps.
 
+## Explainers
+
+An explainer is authored the same way: `input/<name>.flow` (approved by the
+user) -> `explainers/<name>/storyboard.json` (authored, with the source of
+every section) -> `node pipeline/explainer-author.mjs` generates
+`script.md`, `explainer.json` and the `explainer.provenance.json` sidecar.
+Never edit the generated files; a change to the story goes into the flow first,
+then the storyboard. `node pipeline/explainer-author.mjs --check` (pre-commit,
+CI and every explainer build) fails while they disagree. Before a full build,
+look at stills on `voiceover.mjs --estimate` timing and run the layout gate;
+an app's look and pronunciation rules live in its `memory/features/<app>/README.md`.
+
 ## Memory
 
 Standing rules, loaded into every session (they override defaults):

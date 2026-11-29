@@ -30,3 +30,8 @@ jobs:
         run: node docs/check.mjs --ci
       - name: Generated scripts match their traces
         run: node pipeline/author.mjs --check
+      - name: Install the pipeline (the explainer check validates shots with the renderer)
+        working-directory: pipeline
+        run: npm ci
+      - name: Generated explainers match their storyboards
+        run: node pipeline/explainer-author.mjs --check

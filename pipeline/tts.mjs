@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // Shared by every take and output folder, so a line is never billed twice.
-const CACHE = path.join(HERE, '..', 'out', 'tts');
+// TTS_CACHE_DIR moves it (the tests seed a temporary one).
+const CACHE = process.env.TTS_CACHE_DIR ? path.resolve(process.env.TTS_CACHE_DIR) : path.join(HERE, '..', 'out', 'tts');
 export const TTS_CACHE = CACHE;
 
 // DEMO_AVATAR turns the presenter avatar on. Its clips voice the intro and
@@ -85,6 +86,26 @@ export function pickProvider() {
           );
         }
         return Buffer.from(await res.arrayBuffer());
+      },
+      // The same voice and settings, with the time of every character, so a
+      // stage can cue on a spoken word. Returns { audio, alignment }.
+      async renderTimed(text) {
+        const res = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${voice}/with-timestamps?output_format=mp3_44100_128`,
+          {
+            method: 'POST',
+            headers: { 'xi-api-key': key, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              text,
+              model_id: 'eleven_multilingual_v2',
+              voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+            }),
+          },
+        );
+        if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        const body = await res.json();
+        if (!body.audio_base64 || !body.alignment) throw new Error('ElevenLabs: the timed reply has no audio or no alignment');
+        return { audio: Buffer.from(body.audio_base64, 'base64'), alignment: body.alignment };
       },
     };
   }
@@ -226,6 +247,46 @@ export async function speak(provider, shownText) {
     file === raw ? 0 : Math.round((audioDuration(raw) - audioDuration(file)) * 1000);
 
   return { file, cached, trimmedMs };
+}
+
+// The cache key of a line: provider, voice and the spoken text.
+export function clipKey(provider, spokenText) {
+  return crypto.createHash('sha256').update(`${provider.name}|${provider.voice}|${spokenText}`).digest('hex').slice(0, 16);
+}
+
+// Like speak(), with the time of every character of the spoken text when the
+// provider gives it (ElevenLabs), saved beside the clip as <key>.align.json and
+// shifted to the trimmed head. A line already cached without its alignment is
+// rendered once more, timed. Returns { file, cached, trimmedMs, text, alignment }:
+// alignment is { characters, starts, ends } in seconds of the trimmed file, or
+// null when the provider has no timing.
+export async function speakTimed(provider, shownText) {
+  fs.mkdirSync(CACHE, { recursive: true });
+  const text = spokenForm(shownText);
+  const key = clipKey(provider, text);
+  const raw = path.join(CACHE, `${key}.mp3`);
+  const alignFile = path.join(CACHE, `${key}.align.json`);
+  let cached = fs.existsSync(raw) && (fs.existsSync(alignFile) || !provider.renderTimed);
+  if (!cached) {
+    if (provider.renderTimed) {
+      const { audio, alignment } = await provider.renderTimed(text);
+      fs.writeFileSync(raw, audio);
+      fs.writeFileSync(alignFile, JSON.stringify(alignment));
+    } else fs.writeFileSync(raw, await provider.render(text));
+  }
+  const file = trimHead(raw);
+  const trimmedMs = file === raw ? 0 : Math.round((audioDuration(raw) - audioDuration(file)) * 1000);
+  let alignment = null;
+  if (fs.existsSync(alignFile)) {
+    const a = JSON.parse(fs.readFileSync(alignFile, 'utf8'));
+    const shift = trimmedMs / 1000;
+    alignment = {
+      characters: a.characters,
+      starts: a.character_start_times_seconds.map((t) => Math.max(0, t - shift)),
+      ends: a.character_end_times_seconds.map((t) => Math.max(0, t - shift)),
+    };
+  }
+  return { file, cached, trimmedMs, text, alignment };
 }
 
 export function audioDuration(file) {

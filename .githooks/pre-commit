@@ -36,4 +36,13 @@ if [ $scripts_status -ne 0 ]; then
   echo "pre-commit: a generated script is out of step with its trace (above). Regenerate it and commit again." >&2
   status=$scripts_status
 fi
+
+# generated explainers must match their storyboards, and those their flows
+node pipeline/explainer-author.mjs --check
+explainers_status=$?
+if [ $explainers_status -ne 0 ]; then
+  echo "" >&2
+  echo "pre-commit: a generated explainer is out of step with its storyboard or flow (above). Regenerate it and commit again." >&2
+  status=$explainers_status
+fi
 exit $status

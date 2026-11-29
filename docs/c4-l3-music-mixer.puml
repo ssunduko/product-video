@@ -12,16 +12,16 @@ ContainerDb(work_directory, "Work directory", "out/ · out/{video}/{part}/", "On
 System_Ext(ffmpeg_ffprobe, "ffmpeg / ffprobe", "Local CLI. On PATH, or via FFMPEG / FFPROBE. Every encode, decode, probe and audio filter graph.")
 
 Container_Boundary(music_mixer_2, "10 · Music Mixer") {
-  Component(spec_checker_2, "Spec checker", "music.mjs normaliseMusic", "A style or a file, volume 0-1, how far under the voice; refuses an unknown style or both at once.")
+  Component(spec_checker_3, "Spec checker", "music.mjs normaliseMusic", "A style or a file, volume 0-1, how far under the voice; refuses an unknown style or both at once.")
   Component(voice_meter, "Voice meter", "ffmpeg silencedetect + ebur128", "Finds the speech spans in the own audio of the video (narration and voiced cards) and its loudness.")
   Component(synthesis_engine, "Synthesis engine", "vendor/music-engine (MIT)", "Renders the bed in one of five styles, deterministic from a seed, or levels a file to the same loudness; ducks it 8 dB under the speech spans.")
   Component(mixer, "Mixer", "ffmpeg amix + alimiter", "Sets the bed a fixed distance under the measured voice, mixes it in, limits peaks and copies the video.")
 }
 
-Rel(video_manifests, spec_checker_2, "The music block to")
+Rel(video_manifests, spec_checker_3, "The music block to")
 Rel(work_directory, voice_meter, "Reads the joined MP4")
 Rel(voice_meter, ffmpeg_ffprobe, "Runs", "child process")
-Rel(spec_checker_2, synthesis_engine, "Style or file to")
+Rel(spec_checker_3, synthesis_engine, "Style or file to")
 Rel(voice_meter, synthesis_engine, "Speech spans to")
 Rel(synthesis_engine, mixer, "The bed (WAV) to")
 Rel(voice_meter, mixer, "Voice loudness to")

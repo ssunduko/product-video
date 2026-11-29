@@ -571,6 +571,22 @@ const cDiagram = mk(pkgContainers, 'container', '8c · Diagram Renderer', 'diagr
   'into full-frame PNGs in the brand colours and type, one per build-up step. Lays a flow out from the ' +
   'real box sizes, leaving each arrow label its own gap, and scales it down until it fits. The Still ' +
   'Inserter renders a diagram named in the inserts of a part.');
+const cExplainer = mk(pkgContainers, 'container', '8d · Explainer Renderer', 'explainer.mjs · Node.js + canvas + ffmpeg',
+  'Turns an explainer spec (shots, each a diagram spec whose elements carry at and out times) into ' +
+  'a silent H.264 MP4: every element arrives on its cue, in seconds, on a narration marker or on a ' +
+  'spoken word; arrows draw along their path, shapes pop in, a group grows round its members, and ' +
+  'shots dissolve into each other. A camera eases in on what arrives and pulls back before each shot ' +
+  'ends. Draws with the Diagram Renderer and reuses a frame while nothing moves; lays the narration ' +
+  'track under it when given one.');
+const cVoiceover = mk(pkgContainers, 'container', '8e · Voiceover', 'voiceover.mjs · Node.js + ffmpeg',
+  'Voices an explainer script sentence by sentence through the shared text-to-speech cache, with the ' +
+  'time of every word from the voice where the provider gives it, places the sentences with pauses ' +
+  'and holds, levels the track, and writes the narration and the timing of every section, marker ' +
+  'and word. Can estimate the timing with no voice, for drafts.');
+const dExplainers = mk(pkgContainers, 'store', 'Explainer specs', 'explainers/{name}/ · storyboard.json, generated script.md + explainer.json + provenance',
+  'One per explainer video, from input/{name}.flow: the authored storyboard, and generated from it the ' +
+  'narration script in sections with markers, the shots, and the provenance sidecar recording what came ' +
+  'from what. A private app\'s explainers are gitignored like its other files.');
 const cMusic = mk(pkgContainers, 'container', '10 · Music Mixer', 'music.mjs · Node.js + ffmpeg',
   'Optional, per video: after the join, mixes a background bed under the whole video, synthesized by ' +
   'a vendored audio engine (MIT) in one of its styles or levelled from a music file. Finds the ' +
@@ -584,7 +600,8 @@ const cQa = mk(pkgContainers, 'container', '9 · Quality Gate', 'qa.mjs · Node.
 const cBuild = mk(pkgContainers, 'container', 'Build Orchestrator', 'build.mjs · Node.js + ffmpeg',
   'Builds a whole video from its manifest: records and renders every part into its own folder, ' +
   'gates each on the quality gate, trims the silence at each join by measurement, crossfades the ' +
-  'parts and gates the result. Stops at the first failed gate.');
+  'parts and gates the result. A part can be an explainer instead of a take: voiced, rendered and ' +
+  'carded with no recording. Stops at the first failed gate.');
 const dManifests = mk(pkgContainers, 'store', 'Video manifests', 'videos/*.json',
   'One per finished video: its parts in recording order with what must be true before each take, ' +
   'the settings every stage runs with, and how the parts join. Committed.');
@@ -653,6 +670,19 @@ const dL2 = diagram(pkgContainers, 'c4-l2-containers', 'C4-L2 — Containers',
   const v10 = place(dL2, cMusic, 1000, 860);
   link(dL2, pkgContainers, v8b, v8c, 'Renders diagram steps via', 'import');
   link(dL2, pkgContainers, v8c, vBrand, 'Reads colours and fonts');
+  const v8d = place(dL2, cExplainer, 1280, 860);
+  const vExplainers = place(dL2, dExplainers, 1560, 700);
+  link(dL2, pkgContainers, v8d, vExplainers, 'Reads the shots');
+  link(dL2, pkgContainers, v8d, v8c, 'Lays out and draws each shot via', 'import');
+  link(dL2, pkgContainers, v8d, vFfmpeg, 'Encodes frames via', 'child process');
+  link(dL2, pkgContainers, v8d, vWork, 'Writes the explainer MP4');
+  const v8e = place(dL2, cVoiceover, 1560, 860);
+  link(dL2, pkgContainers, v8e, vExplainers, 'Reads the script');
+  link(dL2, pkgContainers, v8e, vTtsCache, 'Reuses or adds voiced lines');
+  link(dL2, pkgContainers, v8e, vTts, 'Voices new lines, with word times', 'HTTPS');
+  link(dL2, pkgContainers, v8e, vFfmpeg, 'Measures and mixes via', 'child process');
+  link(dL2, pkgContainers, v8e, vWork, 'Writes narration and timing');
+  link(dL2, pkgContainers, v8d, vWork, 'Reads narration and timing');
   link(dL2, pkgContainers, v10, vWork, 'Mixes music under the joined MP4');
   link(dL2, pkgContainers, v10, vFfmpeg, 'Measures and mixes via', 'child process');
   link(dL2, pkgContainers, v8b, vWork, 'Overlays stills after a section card');
@@ -725,7 +755,7 @@ const dL2 = diagram(pkgContainers, 'c4-l2-containers', 'C4-L2 — Containers',
   link(dL2, pkgContainers, vAuthor, vBuild, 'Runs one build per video', 'CLI');
   link(dL2, pkgContainers, vAuthor, vManifests, 'Writes the manifest');
   link(dL2, pkgContainers, vBuild, vManifests, 'Reads');
-  for (const v of [v2, v3, v4, v5, v6, v7, v8, v8b, v9]) {
+  for (const v of [v2, v3, v4, v5, v6, v7, v8, v8b, v8d, v8e, v9]) {
     link(dL2, pkgContainers, vBuild, v, 'Runs per part', 'child process');
   }
   link(dL2, pkgContainers, vBuild, vWork, 'Gives each part its own folder; writes the joined MP4');
@@ -1475,14 +1505,22 @@ const gIcons = mk(pkgDiagram, 'component', 'Icon set', 'vendor/lucide (ISC)',
   '1,854 Lucide icons as SVG paths on a 24-unit grid, drawn as strokes with Path2D; old names resolve ' +
   'through aliases.');
 const gPaint = mk(pkgDiagram, 'component', 'Painter', '@napi-rs/canvas',
-  'Draws the heading, groups, arrows with label pills, boxes with icons and bar charts, up to a step, in ' +
-  'the colours and fonts of the style guide.');
+  'Draws the heading, groups, arrows with label pills, boxes with icons or images (a logo, preloaded), ' +
+  'marks and bar charts, and a split panel whose list ticks off, as far as each has arrived and where ' +
+  'a moving node has got to, in the colours and fonts of the style guide. Three looks: flat, ' +
+  'sketch3d (hand-drawn blocks) and icons (icons on discs on a soft blue backdrop, accent titles, ' +
+  'filled checkboxes whose items cascade in letter by letter, the picture in a white card).');
+const gSketch = mk(pkgDiagram, 'component', 'Hand-drawn look', 'sketch.mjs',
+  'The sketch3d look: seeded wobbling strokes drawn twice like a pen, isometric blocks with a top and a ' +
+  'side, and check marks and crosses drawn stroke by stroke. Every wobble comes from a seed, so a shape ' +
+  'looks the same in every frame.');
 const dL3diagram = diagram(pkgDiagram, 'c4-l3-diagram-renderer',
   'C4-L3 — Components · Diagram Renderer (diagram.mjs)',
   'Level 3, container "8c · Diagram Renderer".',
   { macro: 'Container_Boundary', name: '8c · Diagram Renderer' });
 {
-  const [vSpec, vLayout, vIcons, vPaint] = grid(dL3diagram, [gSpec, gLayout, gIcons, gPaint], { cols: 2 });
+  const [vSpec, vLayout, vIcons, vPaint, vSketch] = grid(dL3diagram, [gSpec, gLayout, gIcons, gPaint, gSketch], { cols: 2 });
+  link(dL3diagram, pkgDiagram, vPaint, vSketch, 'Draws sketch3d shapes and strokes with', 'import');
   const [vManifests, vBrand, vWork] = column(dL3diagram, [dManifests, dBrand, dWork], { dy: 150 });
   link(dL3diagram, pkgDiagram, vManifests, vSpec, 'Inserts name a diagram spec');
   link(dL3diagram, pkgDiagram, vSpec, vIcons, 'Checks icon names against');
@@ -1491,6 +1529,100 @@ const dL3diagram = diagram(pkgDiagram, 'c4-l3-diagram-renderer',
   link(dL3diagram, pkgDiagram, vIcons, vPaint, 'Icon paths to');
   link(dL3diagram, pkgDiagram, vBrand, vPaint, 'Colours and fonts to');
   link(dL3diagram, pkgDiagram, vPaint, vWork, 'Writes a PNG per step');
+}
+
+// ================================= L3 · 8d — components: explainer renderer ==
+const pkgExplainer = pkg(
+  '3.8d — Components · Explainer Renderer',
+  'Inside explainer.mjs. The drawing is the Diagram Renderer\'s, given how far each element has ' +
+    'arrived; this stage adds time.',
+);
+const eAuthor = mk(pkgExplainer, 'component', 'Authoring', 'explainer-author.mjs',
+  'Generates the script and the shots from a storyboard written from an approved flow, plus a provenance ' +
+  'sidecar: the flow and storyboard each came from, with hashes, and the sources behind every section. ' +
+  'Refuses a section with no source, shots that do not cover the sections in order, or a cue the voice ' +
+  'never says. --check (pre-commit, CI, every explainer build) fails on a hand edit, a stale output or a ' +
+  'flow changed after generation.');
+const eSpec = mk(pkgExplainer, 'component', 'Spec checker', 'explainer.mjs normaliseExplainer',
+  'Checks the shots (ids, durations, the transition) and each shot\'s diagram, naming the shot in every error.');
+const eTimeline = mk(pkgExplainer, 'component', 'Timeline', 'explainer.mjs shotSpans + resolveTime',
+  'Places each shot: from its narration sections (the first from 0, each to the next, the last with ' +
+  'its hold) or its duration. Resolves every at and out time to seconds: a number, -1 for already ' +
+  'there, a [#marker], or the n-th time a word or phrase is spoken in the shot; refuses a cue the ' +
+  'narration does not have, before any frame is drawn.');
+const eAnimate = mk(pkgExplainer, 'component', 'Animator', 'explainer.mjs progressAt + diagram.mjs drawDiagram',
+  'For a moment of the video: how far each element has arrived, how visible it still is and where a ' +
+  'moving node has got to (eased between its moves), drawn with the Diagram Renderer; a dissolve between shots; a key per frame so a still moment is drawn once.');
+const eCamera = mk(pkgExplainer, 'component', 'Camera', 'explainer.mjs planCamera + cameraAt',
+  'Groups arrivals into beats and eases in to frame a beat that stays, with the beats that follow ' +
+  'closely; grows a view until nothing on screen is cut in half, or stays wide; pulls back before the ' +
+  'shot ends. Frames each element by the box the Diagram Renderer measured for it.');
+const eGate = mk(pkgExplainer, 'component', 'Layout gate and stills', 'explainer.mjs checkLayout + writeStills',
+  'Before encoding, judges the measured boxes of what is on screen together: overlapping or off-frame ' +
+  'shapes (unless marked overlap), misplaced badges, shapes on a list panel and a panel title wider than ' +
+  'its panel fail; crowded labels and shapes on a band they are not in warn. After ' +
+  'rendering, writes each shot half way and at its end and a contact sheet for the visual review.');
+const eEncode = mk(pkgExplainer, 'component', 'Encoder', 'ffmpeg libx264 (raw RGBA on stdin)',
+  'Takes the frames at the chosen size and rate and writes H.264 yuv420p with faststart; or one PNG ' +
+  'still at a time, for review.');
+const dL3explainer = diagram(pkgExplainer, 'c4-l3-explainer-renderer',
+  'C4-L3 — Components · Explainer Renderer (explainer.mjs)',
+  'Level 3, container "8d · Explainer Renderer".',
+  { macro: 'Container_Boundary', name: '8d · Explainer Renderer' });
+{
+  const [vAuthor, vSpec, vTimeline, vAnimate, vCamera, vGate, vEncode] = grid(dL3explainer, [eAuthor, eSpec, eTimeline, eAnimate, eCamera, eGate, eEncode], { cols: 2 });
+  link(dL3explainer, pkgExplainer, vAuthor, vSpec, 'Generates the shots for');
+  const [vExplainers, vDiagram, vWork] = column(dL3explainer, [dExplainers, cDiagram, dWork], { dy: 150 });
+  link(dL3explainer, pkgExplainer, vExplainers, vSpec, 'Shots to');
+  link(dL3explainer, pkgExplainer, vSpec, vDiagram, 'Checks each shot with', 'import');
+  link(dL3explainer, pkgExplainer, vSpec, vTimeline, 'Shots to');
+  link(dL3explainer, pkgExplainer, vTimeline, vAnimate, 'Times to');
+  link(dL3explainer, pkgExplainer, vTimeline, vCamera, 'Arrival times to');
+  link(dL3explainer, pkgExplainer, vCamera, vAnimate, 'The view at each moment');
+  link(dL3explainer, pkgExplainer, vDiagram, vCamera, 'Element boxes to');
+  link(dL3explainer, pkgExplainer, vDiagram, vGate, 'Element and label boxes to');
+  link(dL3explainer, pkgExplainer, vGate, vWork, 'Writes the layout report and stills');
+  link(dL3explainer, pkgExplainer, vAnimate, vDiagram, 'Lays out and draws via', 'import');
+  link(dL3explainer, pkgExplainer, vAnimate, vEncode, 'Frames to');
+  link(dL3explainer, pkgExplainer, vEncode, vWork, 'Writes the MP4 or a still');
+}
+
+// ========================================= L3 · 8e — components: voiceover ==
+const pkgVoiceover = pkg(
+  '3.8e — Components · Voiceover',
+  'Inside voiceover.mjs. The voice and its cache are tts.mjs, shared with the narrator and the cards.',
+);
+const oParse = mk(pkgVoiceover, 'component', 'Script reader', 'voiceover.mjs parseScript',
+  'Sections with their holds, markers at the next spoken word, shown and spoken forms, sentences; ' +
+  'refuses a repeated section or marker.');
+const oVoice = mk(pkgVoiceover, 'component', 'Timed voice', 'tts.mjs speakTimed',
+  'One clip per sentence from the cache, or voiced with the time of every character (ElevenLabs ' +
+  'with-timestamps) and cached beside it; the breath before the first word trimmed and the times shifted.');
+const oWords = mk(pkgVoiceover, 'component', 'Word timer', 'voiceover.mjs timeWords',
+  'Character times to words; when they do not line up with the script, or the provider gives none, ' +
+  'the words share the span by their letters.');
+const oPlan = mk(pkgVoiceover, 'component', 'Timeline', 'voiceover.mjs planTimeline',
+  'A lead, a pause between sentences and a longer one between sections, holds after; the time of every ' +
+  'section, marker, word and sentence on the video clock. Also the estimate with no voice.');
+const oMix = mk(pkgVoiceover, 'component', 'Track mixer', 'ffmpeg ebur128 + amix + loudnorm',
+  'Puts every clip on a common level, places it, and sets the track to -16 LUFS like the narrator.');
+const dL3voiceover = diagram(pkgVoiceover, 'c4-l3-voiceover',
+  'C4-L3 — Components · Voiceover (voiceover.mjs)',
+  'Level 3, container "8e · Voiceover".',
+  { macro: 'Container_Boundary', name: '8e · Voiceover' });
+{
+  const [vParse, vVoice, vWords, vPlan, vMix] = grid(dL3voiceover, [oParse, oVoice, oWords, oPlan, oMix], { cols: 2 });
+  const [vExplainers, vCache, vApi, vFfmpeg, vWork] = column(dL3voiceover, [dExplainers, dTts, ttsApi, ffmpeg, dWork], { dy: 150 });
+  link(dL3voiceover, pkgVoiceover, vExplainers, vParse, 'script.md to');
+  link(dL3voiceover, pkgVoiceover, vParse, vVoice, 'Sentences to');
+  link(dL3voiceover, pkgVoiceover, vVoice, vCache, 'Reuses or adds clips and alignments');
+  link(dL3voiceover, pkgVoiceover, vVoice, vApi, 'Voices new sentences', 'HTTPS');
+  link(dL3voiceover, pkgVoiceover, vVoice, vWords, 'Character times to');
+  link(dL3voiceover, pkgVoiceover, vWords, vPlan, 'Word times to');
+  link(dL3voiceover, pkgVoiceover, vPlan, vMix, 'Clip places to');
+  link(dL3voiceover, pkgVoiceover, vMix, vFfmpeg, 'Runs', 'child process');
+  link(dL3voiceover, pkgVoiceover, vMix, vWork, 'Writes narration.m4a');
+  link(dL3voiceover, pkgVoiceover, vPlan, vWork, 'Writes timing.json');
 }
 
 // ======================================== L3 · 10 — components: music mixer ==
@@ -1606,7 +1738,8 @@ const bFolders = mk(pkgBuild, 'component', 'Part folders', 'paths.mjs · DEMO_OU
   'files. The TTS clip cache stays shared.');
 const bRunner = mk(pkgBuild, 'component', 'Part runner', 'child processes',
   "driver, assemble, project, compose, narrate, tighten and cards, in order, each with the part's " +
-  "folder and the manifest env. Prints the part's before-the-take note first.");
+  "folder and the manifest env. Prints the part's before-the-take note first. An explainer part runs " +
+  'voiceover, explainer (with its layout gate and stills) and cards instead.');
 const bGate = mk(pkgBuild, 'component', 'Part gate', 'qa.mjs',
   'Runs the quality gate on each part and stops the build on a failure, naming the part to fix ' +
   'and how to rerun it.');
@@ -1811,12 +1944,16 @@ const pkgTests = pkg(
 const uUnit = mk(pkgTests, 'component', 'Unit suite', 'pipeline/test/unit · node:test',
   'Pure functions, no ffmpeg and no network: voice and avatar selection in tts.mjs (on, off, typos, ' +
   'precedence, missing settings, with fetch stubbed), the .demo language in script.mjs, trace ' +
-  'authoring and narration budgeting in author.mjs, and the colour helpers in brand.mjs. Every test ' +
+  'authoring and narration budgeting in author.mjs, the colour helpers in brand.mjs, and explainer ' +
+  'timing (shot spans, cues on markers and words, progress, frame keys, camera plans) in explainer.mjs, and the ' +
+  'voiceover script, word times and timeline in voiceover.mjs. Every test ' +
   'clears the voice variables first, so a developer .env cannot change a result.');
 const uIntegration = mk(pkgTests, 'component', 'Integration suite', 'pipeline/test/integration · node:test',
   'The real CLIs end to end. author.mjs to script.mjs to loading the scenario, in a temp folder, plus ' +
   'author.mjs --check on the committed traces; cards.mjs with the avatar on, off, with a clip missing ' +
-  'and with a bad DEMO_AVATAR, checking durations, audio and pixels in the rendered cards. Skips ' +
+  'and with a bad DEMO_AVATAR, checking durations, audio and pixels in the rendered cards; explainer.mjs ' +
+  'rendering a real MP4 that builds up over time, the same twice, on narration timing; voiceover.mjs ' +
+  'voicing from a seeded clip cache, laid under an explainer. Skips ' +
   'itself where ffmpeg is missing.');
 const uHelpers = mk(pkgTests, 'component', 'Integration helpers', 'test/integration/helpers.mjs',
   'Runs a stage as its CLI with the voice and avatar variables cleared, makes solid-colour stand-in ' +

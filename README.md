@@ -25,6 +25,13 @@ cursor, and a styled window frame.
                     (a manifest part's "inserts"; see "Stills inside a part")
     diagram.mjs     diagram spec -> full-frame PNGs, one per build-up step
                     (see "Diagrams")
+    explainer.mjs   explainer spec -> an MP4 of diagrams that build
+                    themselves in time (see "Explainer videos")
+    explainer-author.mjs  an explainer's storyboard -> its generated script,
+                    shots and provenance sidecar; --check (see "Explainer videos")
+    sketch.mjs      hand-drawn strokes and isometric blocks for the sketch3d look
+    voiceover.mjs   an explainer's script.md -> narration track + the time of
+                    every section, marker and word (see "Explainer videos")
     music.mjs       background music mixed under the joined video
                     (a manifest's "music"; see "Background music")
     vendor/         third-party code kept with its licence: music-engine
@@ -50,6 +57,13 @@ cursor, and a styled window frame.
   input/                    START HERE: the text description of each video
     _template.flow          copy to <name>.flow and write your steps
     <name>.flow             plain English, one step per line — the human input
+                            (an explainer's flow has scenes instead of steps)
+    example-review.flow     the example explainer's flow
+  explainers/               explainer videos (see "Explainer videos")
+    <name>/storyboard.json  authored from the approved flow, with sources
+    <name>/script.md        generated: the narration, in sections with markers
+    <name>/explainer.json   generated: the shots
+    <name>/explainer.provenance.json  generated: what came from what, with hashes
   scenarios/                what the walk OBSERVED, and hand-written scenarios
     <name>.trace.json       the observed walk of input/<name>.flow: selectors +
                             measured wait times
@@ -167,11 +181,18 @@ node build.mjs ..\videos\<name>.json --join-only                 # just re-join 
   "leadS": 0.6, "tailS": 1.6,     // silence kept either side of a join
   "parts": [
     { "name": "admin",  "script": "scripts/...-admin.demo",  "before": "printed before the take" },
-    { "name": "member", "script": "scripts/...-member.demo", "before": "..." }
+    { "name": "member", "script": "scripts/...-member.demo", "before": "..." },
+    { "name": "how", "explainer": "explainers/x",           // an explainer: nothing recorded
+      "intro": "Headline | Subhead", "outro": "Thanks | ... | help@example.com" }
   ]
 }
 ```
 
+- **Explainer parts** (see "Explainer videos") need a storyboard. They run
+  `explainer-author.mjs --check` on it, `voiceover.mjs`, then
+  `explainer.mjs` with the layout gate and review stills, then `cards.mjs` with
+  the part's `intro`/`outro`, and `qa.mjs --cues none`; they join like any
+  other part, so one video can mix takes and explainers.
 - **Per-part folders.** Each part builds in `out/<name>/<part>/` (the stages
   honour `DEMO_OUT`), so one take never overwrites another's `raw.mp4`,
   `final.mp4`... The TTS cache stays shared in `out/tts`.
@@ -228,6 +249,9 @@ npm run                    # lists them all
 | 10 | `cards.mjs` | `npm run cards` | the newest stage + `brand` | `out/*-carded.mp4` |
 | 10b | `inserts.mjs` | — (run by `build.mjs`) | the carded video + `cards/sections.json` + images | `out/final-narrated-tight-carded-inserted.mp4` |
 | — | `diagram.mjs` | — (rendered by `inserts.mjs`, or by hand) | `diagrams/*.diagram.json` + `brand` | PNGs, one per step |
+| — | `explainer-author.mjs` | — (by hand; `--check` in pre-commit, CI and `build.mjs`) | `explainers/<name>/storyboard.json` + its flow | `script.md`, `explainer.json`, `explainer.provenance.json` |
+| — | `voiceover.mjs` | — (run by `build.mjs` for an explainer part, or by hand) | `explainers/<name>/script.md` | `narration.m4a`, `timing.json`, `narration.json` |
+| — | `explainer.mjs` | — (run by `build.mjs` for an explainer part, or by hand) | `explainers/<name>/explainer.json` + `timing.json` (+ `narration.m4a`) | an MP4 (+ `layout.json`, `stills/`), or a PNG still |
 | 10c | `music.mjs` | — (run by `build.mjs` after the join) | the joined video + a `music` block | the same MP4, with music |
 | 11 | `qa.mjs` | `npm run qa` | the deliverable, the narrated take, the cues | `out/qa/qa.json` + stills; exit 1 on a failure |
 | — | `author.mjs` | `npm run author` | `scenarios/*.trace.json` | `scripts/*.demo` + `*.selectors.json` |
@@ -946,7 +970,8 @@ into the next, or when narration outlasts the video.
 | `DEMO_AVATAR_VOICE` | — | the avatar's ElevenLabs voice **ID**; required while `DEMO_AVATAR` is on, ignored otherwise |
 | `TTS_ONSET_DB` | `-34` | level that counts as speaking, for the breath trim |
 | `NARRATION_PREMIX_LUFS` | `-20` | common level every clip is put on before the mix |
-| `NARRATION_FILTER` | `speechnorm=e=3:r=0.0008:l=1,loudnorm=I=-16:TP=-1.5:LRA=11` | the master chain over the finished mix |
+| `NARRATION_FILTER` | `speechnorm=e=3:r=0.0008:l=1,loudnorm=I=-16:TP=-1.5:LRA=11` | the master chain over the finished mix (also `voiceover.mjs`'s track) |
+| `TTS_CACHE_DIR` | `out/tts` | where voiced lines are cached; the tests point it at a seeded temporary folder |
 
 ### 9. Take the dead air out
 
@@ -1167,6 +1192,140 @@ full-frame image per step, dissolving from one to the next after the card:
 The **diagram agent** (`.claude/agents/diagram.md`) writes a spec from a brief,
 renders it, checks every step's image and returns the inserts entry.
 
+#### Explainer videos
+
+An explainer is a video made of diagrams that build themselves while the voice
+explains: arrows draw along their path, boxes pop in, a group's band grows round
+each member as it arrives, a badge pops onto a box, and a list ticks off item by
+item. It is authored the way a recording is:
+
+```
+input/<name>.flow                      plain English, approved by the user
+        |   the explainer agent writes it out scene by scene, with the
+        v   source of every claim
+explainers/<name>/storyboard.json      authored (like a recording's trace)
+        |   node explainer-author.mjs ../explainers/<name>/storyboard.json
+        v
+explainers/<name>/script.md            generated: what the voice says
+explainers/<name>/explainer.json       generated: the shots
+explainers/<name>/explainer.provenance.json   the sidecar: the flow and storyboard
+        (with their hashes) each output came from, the outputs' hashes, and the
+        sources behind every section
+```
+
+Never edit a generated file: change the storyboard and regenerate.
+`node pipeline/explainer-author.mjs --check` (pre-commit and CI, like
+`author.mjs --check`) fails when a generated file was edited by hand or is
+stale, when the flow changed after generation, or when a folder has shots no
+storyboard generated; `build.mjs` runs it before voicing. The storyboard
+format is at the top of `pipeline/explainer-author.mjs`; the shots' format at
+the top of `pipeline/explainer.mjs`. `input/example-review.flow` and
+`explainers/example-review/` are a working example:
+
+```powershell
+node explainer-author.mjs ..\explainers\example-review\storyboard.json
+node explainer.mjs ..\explainers\example-review\explainer.json -o ..\out\explainers\example-review.mp4
+node explainer.mjs ..\explainers\example-review\explainer.json --frame 11.5 -o ..\out\explainers\still.png
+```
+
+Each shot is a diagram spec (the format above) whose elements take **`at`**
+and **`out`** times in place of `step`.
+
+- **Times** count from the shot's start: seconds, `-1` (already there, carried
+  over from the shot before), a `"#marker"` in the narration, or a spoken word
+  or phrase (`"register"`, `"register#2"` for its second time).
+- **Shots** play their `duration`s one after another, or, with `--timing`, span
+  the narration `sections` they name. They dissolve into each other
+  (`transition`, 0.5 s).
+- **Look.** `"look": "icons"` follows the reference product videos: a soft blue
+  backdrop, each node an icon on a soft tinted disc with its label under it
+  (`"size": 2` for a hero icon; a `pill` is a white chip), arrows between the
+  discs, and quiet panels for groups. Titles take an accent: `"Inbox as a
+  *bucket*"` draws the starred words in the brand blue. A split shot puts its
+  list on the open background (optional `"logo"`, the title, then filled
+  brand-blue checkboxes that fade in while each item's letters rise into place
+  one after another) and the picture in a white card on its free side.
+  `"look": "sketch3d"` draws every shape as a hand-drawn isometric block.
+  `flat` is the default.
+- **Motion.** A node's `"moves": [{ "x": 330, "y": 270, "at": "#twofa" }]` glides
+  it to new centres in turn (eased; its marks go with it; arrows do not follow).
+  `"overlap": true` lets a node sit on others without the layout gate failing it.
+  In a manual layout an icon node's `x`, `y` is the centre of its icon (its label
+  hangs below), so icons in a row line up however their labels wrap. A chip wraps
+  at about twice a label's width. A badge's `"offset": [dx, dy]` moves it, e.g. beside
+  an arrow.
+- **Images.** A node's `"image": "brand/<file>.png"` (a logo) takes the place of
+  its icon. Images are loaded before drawing; a node whose image was not loaded
+  stops the render rather than drawing an empty box.
+- **Split shots.** `"split": { "title": ..., "items": [{ "text": ..., "at": ... }] }`
+  gives one side of the frame (42% by default) to a list: each item arrives with
+  its box and a hand-drawn check (or `"mark": "cross"`). The diagram keeps the
+  other side; the camera stays still. **Marks** put a check or a cross over a
+  node (`"marks": [{ "on": "id", "type": "cross" }]`).
+- **Offsets.** Any cue can be a little later: `"#usecases+0.3"`, `"word+1"`.
+- **Diagram extras** for explainers, which stills can use too: arrow `route`s
+  (`elbow` across then down, `below`/`above` for a loop round the outside), a
+  node `caption` under its box, `emphasis` for a filled box, and `badges`
+  on a node or an arrow. A `manual` layout is on a 1920x1080 grid, scaled to
+  the size drawn.
+- A cue the narration does not have stops the render before any frame, with
+  the closest words. A frame whose elements have not moved is drawn once.
+- **Camera.** Each shot starts wide. Arrivals within a second of each other are
+  one beat. On a beat that stays on screen 2 s or more, the camera eases in to
+  frame it (up to 1.5x), together with the beats of the next 4 s when they fit,
+  so they land in view. On a short beat that lands outside the view it eases
+  back out. A view never cuts a box, band or tag on screen in half: it grows to
+  take it in, with room, or stays wide (an arrow line may run off its edge, but
+  not its label, and never the shot's title). Before a
+  shot ends the camera pulls back, so its last frame shows the whole picture.
+  `"camera": false` turns it off for the video, a shot or one element;
+  `"camera": { "maxZoom": 2 }` changes how close it comes.
+
+**Narration.** The voice reads `explainers/<name>/script.md`, one `## section`
+per part of the story:
+
+```markdown
+## csp
+You give those details to [#csp] {Acmemsg|Acme Message}, a provider.
+
+## outro {hold=3}
+```
+
+`[#name]` is a marker at the next spoken word, `{shown|spoken}` sets what the
+voice says, `{hold=s}` keeps the pictures that long after the section's voice,
+and `>` lines are notes. `voiceover.mjs` voices each sentence through
+`tts.mjs` (cached, never billed twice), with the time of every word from the
+voice when the provider gives it (ElevenLabs), else spread over the clip by
+letters. It places the sentences with a 0.3 s pause between them and 0.7 s
+between sections, levels each clip and the track like `narrate.mjs`, and
+writes `narration.m4a` and `timing.json`. A shot's `sections` and every
+`#marker` and word cue resolve against that timing:
+
+```powershell
+node voiceover.mjs ..\explainers\x\script.md -o ..\out\explainers\x\voice             # voiced
+node voiceover.mjs ..\explainers\x\script.md -o ..\out\explainers\x\est --estimate    # timing only, free
+node explainer.mjs ..\explainers\x\explainer.json --timing ..\out\explainers\x\voice\timing.json --audio ..\out\explainers\x\voice\narration.m4a -o ..\out\explainers\x.mp4
+```
+
+`--estimate` times the script at 2.6 words a second with no voice, for drafts.
+**Gate and stills.** `--check <report.json>` judges the layout before any frame
+is encoded: shapes that overlap or run off the frame, a badge on the wrong
+shape, a shape on a split's panel, or a panel title wider than its panel, FAIL; an arrow label on a shape, or a shape on a band it is not in,
+WARN. `--stills <dir>` writes each shot half way and at its end, and
+`sheet.png` with all of them, for the visual review.
+
+**In a video.** A manifest part `{ "explainer": "explainers/x", "intro": ...,
+"outro": ... }` builds all of it with `build.mjs` (see "Build a whole video"):
+voice, render, layout gate, stills, cards and `qa.mjs`. Its subtitles come from
+`voice/narration.json`. `qa.mjs` warns on every picture held under the voice
+longer than 2.5 s; in an explainer that is the design, so read those warnings
+against the stills rather than as faults. Music is added after the user has
+listened, like any video.
+
+The **explainer agent** (`.claude/agents/explainer.md`) goes from a brief and
+its sources to a storyboard for approval, then the script and shots, drafts on
+estimated timing, the voice and the render, and returns the manifest part.
+
 #### Stills inside a part
 
 When the take could not record something live (an event that appears in
@@ -1294,7 +1453,7 @@ What YouTube gets, built from the video itself unless the manifest's optional
 | Field | Default | `"youtube"` key |
 |---|---|---|
 | title | the manifest `title` (100 characters at most) | `title` |
-| description | the intro card's subhead (else the manifest `description`); chapters from the section cards (`0:00 Intro`, then each card's start on the joined timeline; only when there are three or more, each 10s or longer); the outro card's contact line | `description` (replaces all three: chapters and the contact line too, so leave it out to keep them) |
+| description | the intro card's subhead (an explainer part's `intro` in the manifest; else the manifest `description`); chapters from the section cards (`0:00 Intro`, then each card's start on the joined timeline; only when there are three or more, each 10s or longer); the outro card's contact line | `description` (replaces all three: chapters and the contact line too, so leave it out to keep them) |
 | tags | the section card headlines | `tags` |
 | thumbnail | `PUBLISH_YOUTUBE_THUMBNAIL` (a path with `<name>` for the video name, for a designed thumbnail) when that file exists, else the first part's intro title card (`cards/intro.png`); over 2 MB it is sent as a 1280-wide JPEG | `thumbnail` (repo-relative) |
 | privacy | `PUBLISH_YOUTUBE_PRIVACY`, else `public` | `privacy` |
@@ -1303,6 +1462,11 @@ What YouTube gets, built from the video itself unless the manifest's optional
 | AI disclosure | yes when a part has an avatar card (a realistic AI presenter) | `syntheticMedia` |
 | recording date | the build time | |
 | always | not made for kids, embeddable, public stats, standard YouTube licence | |
+
+An explainer has no section cards, so it gets no chapters by itself: write
+them in the manifest's `youtube.description` from its narration timing (each
+section's start in `voice/timing.json`, plus the intro card's length less the
+0.75 s dissolve), merging any chapter shorter than 10 s into its neighbour.
 
 `check` prints all of it, so it can be read before approval.
 
@@ -1549,8 +1713,8 @@ npm run test:integration   # the real CLIs end to end; needs ffmpeg (about a min
 
 | Suite | Folder | Covers |
 |---|---|---|
-| unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering (`diagram.mjs`) |
-| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window) |
+| unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering, routes, badges and partial paths (`diagram.mjs`); explainer specs, shot spans, cues on seconds, markers and words, progress and frame keys (`explainer.mjs`); the layout gate (`explainer.mjs`); hand-drawn strokes, blocks, node images, split panels, marks and cue offsets (`sketch.mjs`, `diagram.mjs`, `explainer.mjs`); the icons look (accent titles, discs, chips, level arrows, a panel title that fits), moving nodes and the overlap exemption; what a storyboard generates and refuses (`explainer-author.mjs`); the script language, character times to words, the narration timeline, estimates and subtitle cues (`voiceover.mjs`), the timed ElevenLabs call (`tts.mjs`, `fetch` stubbed) |
+| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice |
 
 Neither suite calls a text-to-speech API, a browser or the app: the avatar
 clips and the take are solid-colour stand-ins made with ffmpeg, and the voice
