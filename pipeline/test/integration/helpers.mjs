@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { requireFfmpegUnderCi } from './ffmpeg-ci.mjs';
 
 export const PIPELINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const ROOT = path.join(PIPELINE, '..');
@@ -26,15 +27,8 @@ export const hasFfmpeg = (() => {
   }
 })();
 
-// Locally a missing ffmpeg skips the tests that need it. Under CI it is a broken
-// runner, not a reason to skip: a green check with the integration tests quietly
-// skipped would say nothing. CI (set by GitHub Actions) makes it fail instead.
-export function requireFfmpegUnderCi(env = process.env, available = hasFfmpeg) {
-  if (!available && env.CI && env.CI !== 'false') {
-    throw new Error(`ffmpeg/ffprobe not found (FFMPEG=${env.FFMPEG ?? 'ffmpeg'}) on a CI runner: the integration tests would be skipped. Install ffmpeg in the workflow.`);
-  }
-}
-requireFfmpegUnderCi();
+// under CI a missing ffmpeg fails the run instead of skipping (ffmpeg-ci.mjs)
+requireFfmpegUnderCi(process.env, hasFfmpeg);
 
 export const tempDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), `pv-${prefix}-`));
 

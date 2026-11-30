@@ -1,14 +1,14 @@
 // The checks that refuse a script, a commit or a CI run before they go wrong:
 // real values in a script (target.mjs), talking before a page has loaded
 // (script.mjs), the private-name scan (docs/private-scan.mjs) and ffmpeg under
-// CI (test/integration/helpers.mjs).
+// CI (test/integration/ffmpeg-ci.mjs).
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { realValuesIn, scriptRealValues, maskValue } from '../../target.mjs';
 import { talksBeforeLoad, parseScript, compileScript } from '../../script.mjs';
 import { addedLines, scanLines, mask } from '../../../docs/private-scan.mjs';
-import { requireFfmpegUnderCi } from '../integration/helpers.mjs';
+import { requireFfmpegUnderCi } from '../integration/ffmpeg-ci.mjs';
 
 const PAIRS = [
   { from: 'Pat Lane', to: 'Maya Brooks' },
