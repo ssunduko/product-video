@@ -383,12 +383,14 @@ export async function speakTimed(provider, shownText, around = {}) {
 
 // Integrated loudness of a clip in LUFS, optionally after `filter` (an ffmpeg
 // audio filter chain), or null when it cannot be measured. ebur128 reports on
-// stderr and exits 0, hence spawnSync.
+// stderr and exits 0, hence spawnSync. Audio only (-vn: an avatar clip is a
+// video), and never more than a minute: a measurement that cannot finish
+// returns null, and the caller falls back to its unmeasured filter.
 export function loudnessOf(file, filter = null) {
   const res = spawnSync(
     process.env.FFMPEG || 'ffmpeg',
-    ['-hide_banner', '-nostats', '-i', file, '-af', filter ? `${filter},ebur128` : 'ebur128', '-f', 'null', '-'],
-    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+    ['-hide_banner', '-nostats', '-nostdin', '-i', file, '-vn', '-af', filter ? `${filter},ebur128` : 'ebur128', '-f', 'null', '-'],
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 60000 },
   );
   if (res.status !== 0) return null;
   const found = [...(res.stderr ?? '').matchAll(/I:\s*(-?[\d.]+) LUFS/g)].pop();
