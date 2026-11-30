@@ -8,3 +8,11 @@ export function requireFfmpegUnderCi(env, available) {
     throw new Error(`ffmpeg/ffprobe not found (FFMPEG=${env.FFMPEG ?? 'ffmpeg'}) on a CI runner: the integration tests would be skipped. Install ffmpeg in the workflow.`);
   }
 }
+
+// The same for Chrome, which the browser tests need: GitHub's Ubuntu runners
+// have it, so its absence under CI is a broken runner too.
+export function requireChromeUnderCi(env, available) {
+  if (!available && env.CI && env.CI !== 'false') {
+    throw new Error('Chrome not found on a CI runner (set CHROME_PATH): the browser tests would be skipped.');
+  }
+}

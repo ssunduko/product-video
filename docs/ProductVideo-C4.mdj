@@ -90336,7 +90336,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: videos/*.json\n\nThe parts in recording order, the env every stage gets, the crossfade and the silence to keep either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs. Before anything is recorded, the scripts the parts use are checked against their traces (author.mjs)."
+              "documentation": "Technology: videos/*.json\n\nThe parts in recording order, the env every stage gets, the crossfade and the silence to keep either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs; out builds out of tree, recording nothing. Before anything is recorded, the scripts the parts use are checked against their traces (author.mjs)."
             },
             {
               "_type": "UMLClass",

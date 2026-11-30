@@ -1765,7 +1765,8 @@ const pkgBuild = pkg(
 // text between two double-dashes as strikethrough.
 const bManifest = mk(pkgBuild, 'component', 'Manifest reader', 'videos/*.json',
   'The parts in recording order, the env every stage gets, the crossfade and the silence to keep ' +
-  'either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs. Before ' +
+  'either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs; out ' +
+  'builds out of tree, recording nothing. Before ' +
   'anything is recorded, the scripts the parts use are checked against their traces (author.mjs).');
 const bFolders = mk(pkgBuild, 'component', 'Part folders', 'paths.mjs · DEMO_OUT',
   "Each part builds in out/{video}/{part}/, so no take overwrites another's fixed-name stage " +
