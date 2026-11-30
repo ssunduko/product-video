@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 
 const HASH_LIMIT = 8 * 1024 * 1024; // larger files (videos) are known by size and time
 const JOURNAL = 'run.json';
@@ -253,4 +254,36 @@ export function runRecords(j, { app, isPrivate = false, root }) {
       data: { step: key, attempt: s.attempt, endedAt: s.endedAt, error: s.error, skippedIn: s.skippedIn, outputs: (s.outputs ?? []).map((o) => rel(o.path)) },
     })),
   ];
+}
+
+// ---- room to run a heavy step ----
+// compose renders every frame of a take in memory; with too little free memory
+// the system kills it partway (take 17's compose died at 75%, and an earlier
+// render ran with 1.6 GB free). Before it starts: wait a little for memory to
+// free up, then warn and go on anyway. A warning, not a refusal: free memory
+// is a rough guide and the render may still fit. Returns { ok, freeMb, waitedS }.
+export const COMPOSE_FREE_MB = 3072;
+export function waitForMemory({
+  needMb = COMPOSE_FREE_MB,
+  waitS = 60,
+  everyS = 5,
+  freeMb = () => Math.round(os.freemem() / 1048576),
+  sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000),
+  log = (m) => console.warn(m),
+} = {}) {
+  let free = freeMb();
+  let waited = 0;
+  if (free >= needMb) return { ok: true, freeMb: free, waitedS: 0 };
+  log(`memory: ${free} MB free, under the ${needMb} MB a render wants; waiting up to ${waitS}s (close other apps to free some)`);
+  while (waited < waitS) {
+    sleep(everyS);
+    waited += everyS;
+    free = freeMb();
+    if (free >= needMb) {
+      log(`memory: ${free} MB free after ${waited}s, going on`);
+      return { ok: true, freeMb: free, waitedS: waited };
+    }
+  }
+  log(`memory: still only ${free} MB free after ${waited}s; going on, but the render may be killed partway. If it is, free memory and rerun with --resume`);
+  return { ok: false, freeMb: free, waitedS: waited };
 }

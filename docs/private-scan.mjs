@@ -84,7 +84,10 @@ export function privateTerms(root, env = process.env) {
 }
 
 const ALLOWED_EMAIL = /@(example\.(com|org|net)|[\w-]+\.example|anthropic\.com|users\.noreply\.github\.com)$/i;
-const PHONE = /(?:\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/g;
+// written as a phone number: (ddd) ddd-dddd or ddd-ddd-dddd (spaces or dots
+// too). Ten bare digits are left alone: in code they are ids and limits
+// (a z-index of 2147483647), not numbers anyone dials.
+const PHONE = /(?:\+?1[\s.-]?)?(?:\((\d{3})\)\s?|\b(\d{3})[\s.-])(\d{3})[\s.-](\d{4})\b/g;
 
 // the added lines of a staged diff: [{ file, line, text }]
 export function addedLines(diff) {
@@ -116,7 +119,8 @@ export function scanLines(lines, terms) {
     }
     for (const m of l.text.matchAll(PHONE)) {
       // 555-01xx is reserved for fiction; an area code starts 2-9
-      if (!(m[2] === '555' && m[3].startsWith('01')) && /^[2-9]/.test(m[1])) hits.push({ file: l.file, line: l.line, kind: 'phone number', value: m[0] });
+      const [area, exchange, line] = [m[1] ?? m[2], m[3], m[4]];
+      if (!(exchange === '555' && line.startsWith('01')) && /^[2-9]/.test(area)) hits.push({ file: l.file, line: l.line, kind: 'phone number', value: m[0] });
     }
   }
   return hits;

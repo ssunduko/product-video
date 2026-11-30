@@ -34,7 +34,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadTarget } from './target.mjs';
-import { pickProvider, shownClipKey, TTS_CACHE } from './tts.mjs';
+import { cachedLineSeconds } from './tts.mjs';
 import { OUT, projectPath as projectFile } from './paths.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -166,25 +166,8 @@ function silences(file, minS) {
   return out;
 }
 
-function lineDurationS(text) {
-  try {
-    const provider = pickProvider();
-    const hash = shownClipKey(provider, text); // the key speak() caches under
-    // narrate.mjs plays the head-trimmed clip when there is one
-    const file = firstExisting(
-      path.join(TTS_CACHE, `${hash}.lead.mp3`),
-      path.join(TTS_CACHE, `${hash}.mp3`),
-    );
-    if (!file) return null;
-    return Number(
-      execFileSync(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])
-        .toString()
-        .trim(),
-    );
-  } catch {
-    return null;
-  }
-}
+// the clip narrate.mjs plays, from the cache (tts.mjs)
+const lineDurationS = (text) => cachedLineSeconds(text);
 
 // ---- lineage ----
 // Each stage reads the newest output of the one before. A stage that skips

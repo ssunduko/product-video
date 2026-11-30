@@ -321,6 +321,36 @@ export function scriptRealValues(script, sidecar, pairs) {
   return out;
 }
 
+// Is the recording profile ready to record from the start page? What
+// `driver.mjs --preflight` saw, judged. A signed-out profile, or one bouncing
+// through single sign-on, otherwise fails the take at its first wait or with
+// net::ERR_ABORTED, after the build has started. Returns null when ready, else
+// what is wrong.
+//   gotoError    the start page did not open (its message)
+//   startUrl     where the take starts; landedUrl where the page ended up
+//   canSignIn    the target can sign in or out itself (auth with selectors)
+//   sawLogin     its sign-in screen showed; sawApp the signed-in app showed
+//   readySpec    the first screen a take waits for, when there is no auth
+export function preflightProblem({ gotoError = null, startUrl, landedUrl, canSignIn = false, sawLogin = false, sawApp = false, readySpec = null }) {
+  if (gotoError) return `the start page did not open (${gotoError}); a signed-out profile redirecting through single sign-on fails like this`;
+  const host = (u) => {
+    try {
+      return new URL(u).hostname;
+    } catch {
+      return null;
+    }
+  };
+  // the same site: an app moving to a regional host of its own domain
+  // (app.example.com -> app-eu.example.com) is not a bounce
+  const site = (h) => h.split('.').slice(-2).join('.');
+  if (host(landedUrl) && host(startUrl) && site(host(landedUrl)) !== site(host(startUrl))) {
+    return `the start page sent the browser to another site (${host(landedUrl)}), most likely a sign-in page: the profile is signed out`;
+  }
+  if (canSignIn) return sawLogin || sawApp ? null : 'neither the sign-in screen nor the signed-in app appeared at the start page';
+  if (readySpec && !sawApp) return `the first screen the take waits for (${readySpec}) never appeared: the profile is probably signed out`;
+  return null;
+}
+
 // a value shown in a message without giving it away: first character and length
 export const maskValue = (v) => `${String(v).slice(0, 1)}${'·'.repeat(Math.max(0, String(v).length - 1))}`;
 

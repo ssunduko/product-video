@@ -214,6 +214,28 @@ node build.mjs ..\videos\<name>.json --resume                    # continue an i
   can see what is running, finished or was cut off. Resuming itself is local to
   the machine that holds the files.
 
+**Checked before anything records.** A build stops, or warns, before the first
+take when it can already tell the take would be wasted:
+- **Scripts out of step with their traces** stop it (below).
+- **A recording profile that is not signed in** stops it. Every part that will
+  record runs `driver.mjs <script> --preflight` first: it opens the part's start
+  page in its own profile, with its target, and checks that the page opens
+  (a signed-out profile bouncing through single sign-on fails with
+  `net::ERR_ABORTED`), that it stays on the app's own site (a sign-in page
+  elsewhere means signed out; a regional host of the same domain is fine), and
+  that the first screen the take waits for appears (or the sign-in screen, when
+  the target signs in itself). It closes Chrome and records nothing. On failure
+  it prints the command that opens that profile so you can sign in by hand.
+  `--no-record` skips it, and so does `--resume` for a take that finished.
+- **A later part that closes a popup after its first line** is a warning: the
+  join starts every part after the first just before its first spoken line, so
+  a popup it closes after that line has started stays in the joined video. Move
+  the guard before the line.
+- **Low free memory before compose** waits up to a minute for memory to free
+  up (under 3 GB free; compose renders every frame in memory and has been killed
+  partway), then warns and goes on. If it is killed, free memory and rerun with
+  `--resume`.
+
 ```jsonc
 {
   "name": "<name>",
@@ -517,6 +539,16 @@ script) stops the build with what to regenerate.
   `author.mjs --check` warns about it. Comments are not checked, and a
   `"whole"` pair counts only as a whole quoted string.
 
+**Pauses are checked against the measured lines.** A `say` does not block, so
+the time from one line to the next is what the steps between them take. Where
+only holds and quick steps (hover, click, scroll) separate two lines,
+`author.mjs --check` compares that time with the measured length of the first
+line's clip in the TTS cache. It warns when the next line starts more than 80 ms
+before the first ends (the overlap `qa.mjs` tolerates), or after more than 3 s of
+silence. A wait, page load, guard, card or typing between two lines makes the
+time unknowable, so those pairs are skipped, as are lines not rendered yet: on a
+fresh clone or in CI it says nothing.
+
 **Start from the template.** `input/_template.flow` lists the header fields
 (`name`, `description`, `target`, `intro`, `outro`) and the step shapes the
 author understands. Copy it, fill it in, then ask Claude to author it:
@@ -601,8 +633,8 @@ Commands:
 | `hover <sel>` | glide the cursor over; compose frames the element in red |
 | `park <sel>` | glide the cursor over without the red frame: for moves that only keep the cursor in place |
 | `hold 2s` / `hold 800ms` | pause on camera |
-| `type "text" into <sel>` | click the field and type at human pace |
-| `type secret <name> into <sel>` | same, with a value from the target's `secrets` |
+| `type "text" into <sel>` | click the field and type at human pace (about 7 chars/s). End it `at <n> chars/s` (1-100) to set the pace, for a long request that would otherwise type for 20 s: each key is due at a fixed time, so the pace holds. In a trace, the step's `cps` field |
+| `type secret <name> into <sel>` | same, with a value from the target's `secrets` (`at <n> chars/s` too) |
 | `press Enter` / `key Enter` | a key press (`key` is an alias) |
 | `scroll down [px]` / `scroll up [px]` | scroll (default 240) |
 | `open /path` | navigate without clicking. `{name}` in the path is filled from the target's `secrets`, so an internal id stays in `.env`: `open /settings/members/{memberId}/permissions` |
@@ -706,7 +738,7 @@ Driver primitives:
 | `d.appears(spec, timeout)` | same, but returns `true`/`false` |
 | `d.hoverSel(spec, { frame })` | glide the cursor to a spec; `frame: false` skips the red frame |
 | `d.clickSel(spec)` | glide, pause, click |
-| `d.type(spec, text)` | click a field and type at human pace |
+| `d.type(spec, text, { cps })` | click a field and type at human pace, or `cps` characters a second |
 | `d.key(name)` | press a key |
 | `d.wheel(px)` | scroll (positive = down) |
 | `d.open(path)` | navigate, relative to the app |
@@ -742,6 +774,18 @@ A Chrome window opens and runs the flow (roughly flow length + 15s). Writes
 `out/frames/`, `out/frames.json`, `out/actions.json`. `actions.json` holds the
 cursor samples, the narration cues, every wait, and the box of each element a
 hover, click or type acted on (`targets`), which compose frames in red.
+
+**A fresh frame after every wait.** The screencast sends a frame only when the
+page repaints, and a page that has finished loading may not repaint until
+something moves: one take kept a spinner on screen for 3.6s after the rows had
+loaded. So when a `wait` (or `wait ... gone`) resolves, the driver nudges the
+mouse 1px and back and forces one repaint of an invisible pixel. The cursor in
+the video does not move: it is drawn from the logged samples.
+
+`--preflight` opens the start page in the recording profile, checks it is
+signed in and ready to record, closes Chrome and exits 0 or 1, with no take
+(`build.mjs` runs it for every part first; see *Checked before anything
+records*).
 
 ### 4. Assemble and inspect
 
@@ -1168,6 +1212,15 @@ headers (`Headline | Subhead`, plus an optional `| contact` line shown under the
 subhead and not voiced). Both cards are voiced with the same TTS provider
 as the narration; `--no-voice` makes them silent. Card length follows the
 voiceover, with a floor of 5-6s.
+
+**Card voices sit at the narration's level.** The narration track is set to
+-16 LUFS as a whole; one `loudnorm` per short card clip misjudges it, and on the
+cached card voices of three videos it left them spread over 3-3.5 LU. So each
+card voice (intro, outro, section cards, and an avatar clip's own audio) is
+measured once through the very chain it is rendered with, and takes a static
+gain to -16 LUFS (at most 12 dB) behind a limiter holding the true peak under
+-1.5 dB. On the same voices: -16.0 to -16.2 LUFS. `cards.mjs` prints each gain.
+A `NARRATION_FILTER` set in the environment is applied as it is instead.
 
 #### Avatar cards
 
@@ -1968,8 +2021,8 @@ npm run test:integration   # the real CLIs end to end; needs ffmpeg (about a min
 
 | Suite | Folder | Covers |
 |---|---|---|
-| unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering, routes, badges and partial paths (`diagram.mjs`); explainer specs, shot spans, cues on seconds, markers and words, progress and frame keys (`explainer.mjs`); the layout gate (`explainer.mjs`); hand-drawn strokes, blocks, node images, split panels, marks and cue offsets (`sketch.mjs`, `diagram.mjs`, `explainer.mjs`); the icons look (accent titles, discs, chips, level arrows, a panel title that fits), moving nodes and the overlap exemption; what a storyboard generates and refuses (`explainer-author.mjs`); the script language, character times to words, the narration timeline, estimates and subtitle cues (`voiceover.mjs`), the timed ElevenLabs call (`tts.mjs`, `fetch` stubbed); the shared memory store's record ids and rules, its file stand-in, what each path is indexed as, lineage, video state records and syncing only what changed (`store.mjs`, `memory-index.mjs`); the run journal's signatures, changed files, lock and stale lock, input chain, skip rules and store records (`runlog.mjs`); chunking by heading and paragraph, catalog, manifest and narration chunks, keyword ranking, search within types and filters, chunks kept in step with their files (`memory-index.mjs`, `store.mjs`); the extraction prompt (masked, bounded), how Claude is reached where the pipeline runs, the strict schema, and what an answer becomes in the store (`extract.mjs`); the lessons file round trip (the committed file too), stable keys, new lessons in their section, evidence from video states and run journals, and when a lesson is ready to promote or needs revising (`lessons.mjs`); the guards: real values in a script line or selectors file (comments skipped, whole pairs only as quoted strings), sections that talk before their page has loaded, the private-name scan of a staged diff, and ffmpeg required under CI |
-| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice; `publish.mjs` subtitles for a built explainer of generated media under a music bed (each line and each piece of a long one on its spoken words, the intro found on the voice-only track); `voice-design.mjs` against a local stand-in for the ElevenLabs API (previews, create, a refusal) and `voiceover.mjs` with delivery settings and per-step tones from a seeded cache; `memory.mjs index` and `store status` on this repo into the file stand-in (kinds, videos, lineage of the committed examples; a second run and a dry run write nothing), `memory.mjs recall` finding the rule asked about and narrowed by type and app, and the store (records and search) against a real Weaviate (a container in CI, skipped where `WEAVIATE_TEST_URL` is unset); resumable runs with real processes (a build killed mid-step, a second build refused meanwhile, `--resume` skipping what finished, a hand-edited file running its step again) and `memory.mjs run sync` into the file stand-in; session extraction through a stand-in `claude` that checks how it is called and a local stand-in for the Anthropic API that checks the request (schema, fallbacks), superseding, the brief, the SessionEnd hook extracting in the background, and the hooks standing down inside an extraction; the self-learning loop from the command line on a copy of the lessons file (import, a proposed lesson approved into its section, held and broken outcomes reaching the list and the brief, revise, promote, retire, an improvement approved and done); the guards from the command line (the driver refusing a script that names a real value before Chrome starts, with the value masked; `build.mjs` refusing a script out of step with its trace, in a throwaway copy of the pipeline; a `qa.mjs` rerun leaving a review report beside its stills; the private-name scan on a throwaway git repo) |
+| unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering, routes, badges and partial paths (`diagram.mjs`); explainer specs, shot spans, cues on seconds, markers and words, progress and frame keys (`explainer.mjs`); the layout gate (`explainer.mjs`); hand-drawn strokes, blocks, node images, split panels, marks and cue offsets (`sketch.mjs`, `diagram.mjs`, `explainer.mjs`); the icons look (accent titles, discs, chips, level arrows, a panel title that fits), moving nodes and the overlap exemption; what a storyboard generates and refuses (`explainer-author.mjs`); the script language, character times to words, the narration timeline, estimates and subtitle cues (`voiceover.mjs`), the timed ElevenLabs call (`tts.mjs`, `fetch` stubbed); the shared memory store's record ids and rules, its file stand-in, what each path is indexed as, lineage, video state records and syncing only what changed (`store.mjs`, `memory-index.mjs`); the run journal's signatures, changed files, lock and stale lock, input chain, skip rules and store records (`runlog.mjs`); chunking by heading and paragraph, catalog, manifest and narration chunks, keyword ranking, search within types and filters, chunks kept in step with their files (`memory-index.mjs`, `store.mjs`); the extraction prompt (masked, bounded), how Claude is reached where the pipeline runs, the strict schema, and what an answer becomes in the store (`extract.mjs`); the lessons file round trip (the committed file too), stable keys, new lessons in their section, evidence from video states and run journals, and when a lesson is ready to promote or needs revising (`lessons.mjs`); the guards: real values in a script line or selectors file (comments skipped, whole pairs only as quoted strings), sections that talk before their page has loaded, the private-name scan of a staged diff, and ffmpeg required under CI; pauses against measured line lengths, popup guards after a part's first line, typing speed in the script and trace, card voice gains, waiting for free memory, and the preflight verdict (signed in, a sign-on bounce, another site, a regional host, a first screen that never appears) |
+| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice; `publish.mjs` subtitles for a built explainer of generated media under a music bed (each line and each piece of a long one on its spoken words, the intro found on the voice-only track); `voice-design.mjs` against a local stand-in for the ElevenLabs API (previews, create, a refusal) and `voiceover.mjs` with delivery settings and per-step tones from a seeded cache; `memory.mjs index` and `store status` on this repo into the file stand-in (kinds, videos, lineage of the committed examples; a second run and a dry run write nothing), `memory.mjs recall` finding the rule asked about and narrowed by type and app, and the store (records and search) against a real Weaviate (a container in CI, skipped where `WEAVIATE_TEST_URL` is unset); resumable runs with real processes (a build killed mid-step, a second build refused meanwhile, `--resume` skipping what finished, a hand-edited file running its step again) and `memory.mjs run sync` into the file stand-in; session extraction through a stand-in `claude` that checks how it is called and a local stand-in for the Anthropic API that checks the request (schema, fallbacks), superseding, the brief, the SessionEnd hook extracting in the background, and the hooks standing down inside an extraction; the self-learning loop from the command line on a copy of the lessons file (import, a proposed lesson approved into its section, held and broken outcomes reaching the list and the brief, revise, promote, retire, an improvement approved and done); the guards from the command line (the driver refusing a script that names a real value before Chrome starts, with the value masked; `build.mjs` refusing a script out of step with its trace, in a throwaway copy of the pipeline; a `qa.mjs` rerun leaving a review report beside its stills; the private-name scan on a throwaway git repo; a build stopping at a part whose preflight fails, before anything records, and `--no-record` skipping it; the warning about a later part closing a popup after its first line, before the parts run; `author.mjs --check` warning about a line longer than the pause after it, from a seeded clip cache); `cards.mjs` levelling card voices seeded at levels 14 dB apart to -16 LUFS |
 
 Neither suite calls a text-to-speech API, a browser or the app: the avatar
 clips and the take are solid-colour stand-ins made with ffmpeg, and the voice

@@ -19,10 +19,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadTarget } from './target.mjs';
-import { pickProvider, speak, TTS_CACHE } from './tts.mjs';
+import { pickProvider, speak, TTS_CACHE, loudnessOf } from './tts.mjs';
 import { OUT, projectPath as projectFile } from './paths.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -166,20 +166,8 @@ function ff(args) {
   }
 }
 
-// Integrated loudness of a clip, in LUFS. ebur128 reports on stderr and exits
-// 0, so spawnSync rather than the throwing helper above; an unreadable
-// measurement returns null and that clip is simply left at its own level.
-function loudnessOf(file) {
-  const res = spawnSync(
-    FFMPEG,
-    ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128', '-f', 'null', '-'],
-    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
-  );
-  if (res.status !== 0) return null;
-  const found = [...(res.stderr ?? '').matchAll(/I:\s*(-?[\d.]+) LUFS/g)].pop();
-  const lufs = found ? Number(found[1]) : NaN;
-  return Number.isFinite(lufs) && lufs > -70 ? lufs : null;
-}
+// loudnessOf (tts.mjs): an unreadable measurement returns null and that clip
+// is simply left at its own level.
 
 const durationOf = (file) => {
   const probe = (process.env.FFPROBE || 'ffprobe').toString();

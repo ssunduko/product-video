@@ -37,6 +37,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseScript, selectorsSidecarPath } from './script.mjs';
 import { loadTarget, scriptRealValues } from './target.mjs';
+import { cachedLineSeconds } from './tts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -185,12 +186,19 @@ export function demoFromTrace(trace) {
         case 'type':
           // A secret is named, never written: the value comes from the target at
           // record time, so the trace and the .demo stay safe to commit.
-          if (step.secret) {
-            beatLines.push(`  type secret ${step.secret} into ${ref(step)}`);
-            clock += 1500;
-          } else {
-            beatLines.push(`  type ${q(step.text)} into ${ref(step)}`);
-            clock += Math.max(1000, String(step.text).length * 30);
+          // `cps` on the step sets the typing pace (a long request typed fast
+          // instead of 20s of silence at the human pace)
+          {
+            const pace = step.cps != null ? ` at ${step.cps} chars/s` : '';
+            if (step.secret) {
+              beatLines.push(`  type secret ${step.secret} into ${ref(step)}${pace}`);
+              clock += 1500;
+            } else {
+              beatLines.push(`  type ${q(step.text)} into ${ref(step)}${pace}`);
+              clock += step.cps != null
+                ? Math.round((String(step.text).length * 1000) / step.cps)
+                : Math.max(1000, String(step.text).length * 30);
+            }
           }
           break;
 
@@ -454,9 +462,68 @@ export function realValueWarnings() {
   return out;
 }
 
+// Pauses that do not fit the line before them. A `say` does not block, so the
+// time from one line to the next is what the steps between them take; with only
+// holds and quick steps between (a wait, page load, guard, card or typing makes
+// it unknowable), that time can be checked against the measured length of the
+// first line. Shorter by more than OVERLAP_TOLERANCE_MS (qa.mjs lets as much
+// through): the two voices overlap. More than LONG_GAP_MS longer: a
+// silent stretch. `lengthMs(text)` gives a line's measured length, or null when
+// it has none (that pair is not checked). Returns [{ line, next, gapMs, kind }].
+export const LONG_GAP_MS = 3000;
+export const OVERLAP_TOLERANCE_MS = 80;
+const QUICK_MS = { hover: 800, click: 800, park: 800, scroll: 600, key: 0, beat: 0 };
+export function pauseHazards(steps, lengthMs) {
+  const out = [];
+  let prev = null;
+  let elapsed = 0;
+  for (const s of steps) {
+    if (s.op === 'say') {
+      const len = prev ? lengthMs(prev.text) : null;
+      if (len != null) {
+        const gapMs = Math.round(elapsed - len);
+        if (gapMs < -OVERLAP_TOLERANCE_MS) out.push({ line: prev.lineNo, next: s.lineNo, gapMs, kind: 'overlap' });
+        else if (gapMs > LONG_GAP_MS) out.push({ line: prev.lineNo, next: s.lineNo, gapMs, kind: 'gap' });
+      }
+      prev = s;
+      elapsed = 0;
+    } else if (s.op === 'hold') elapsed += s.ms;
+    else if (s.op in QUICK_MS) elapsed += QUICK_MS[s.op];
+    else prev = null;
+  }
+  return out;
+}
+
+// The pause hazards of every script, against the clips in the TTS cache. Only
+// where they have been rendered (narrate.mjs), so it says nothing on a fresh
+// clone or in CI.
+export function pauseWarnings() {
+  loadTarget(undefined); // .env: the voice the cache is keyed on
+  const ms = (text) => {
+    const s = cachedLineSeconds(text);
+    return s == null ? null : s * 1000;
+  };
+  const out = [];
+  for (const f of fs.readdirSync(path.join(ROOT, 'scripts')).filter((x) => x.endsWith('.demo'))) {
+    let steps;
+    try {
+      ({ steps } = parseScript(fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8'), { file: f }));
+    } catch {
+      continue;
+    }
+    for (const h of pauseHazards(steps, ms)) {
+      out.push(h.kind === 'overlap'
+        ? `scripts/${f}: the say on line ${h.next} starts ${(-h.gapMs / 1000).toFixed(2)}s before the line ${h.line} one ends (measured clip): lengthen the hold between them`
+        : `scripts/${f}: ${(h.gapMs / 1000).toFixed(1)}s of silence between the line ${h.line} one and line ${h.next}: shorten the hold, or narrate it`);
+    }
+  }
+  return out;
+}
+
 function check() {
   const { problems, traces } = scriptProblems();
   for (const w of realValueWarnings()) console.warn(`script check warning: ${w}`);
+  for (const w of pauseWarnings()) console.warn(`script check warning: ${w}`);
 
   if (problems.length) {
     console.error(`script check FAILED (${problems.length}):`);

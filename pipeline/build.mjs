@@ -58,8 +58,9 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_OUT } from './paths.mjs';
 import { staleSources, recordVideo, qaCounts } from './memory.mjs';
 import { INSERTED } from './inserts.mjs';
-import { openJournal } from './runlog.mjs';
+import { openJournal, waitForMemory } from './runlog.mjs';
 import { scriptProblems } from './author.mjs';
+import { parseScript, guardsAfterFirstLine } from './script.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -120,13 +121,15 @@ function mirrorRun() {
 // one step through the journal: skipped on --resume when it already finished
 // with the same inputs and its files are intact; otherwise run and recorded.
 // watch = where its files land; after = the step whose outputs it builds on
-function step(key, label, args, env, { watch, after = null, files = [] }) {
+// `before` runs only when the step really runs (not when --resume skips it)
+function step(key, label, args, env, { watch, after = null, files = [], before = null }) {
   const inputsHash = journal.inputsOf({ args, env, files: [...files, ...args.filter((a) => path.isAbsolute(a))], after });
   if (opt.resume && journal.canSkip(key, inputsHash)) {
     console.log(`\n--- ${label}: finished in an earlier run with the same inputs, skipped`);
     journal.skip(key);
     return 0;
   }
+  before?.();
   journal.start(key, { label, inputsHash, watch });
   const code = run(label, args, env);
   journal.finish(key, { ok: code === 0, error: code === 0 ? undefined : `exit code ${code}` });
@@ -195,6 +198,23 @@ if (!opt.joinOnly) {
   }
 }
 
+// ---- popups the join would show ----
+// The join starts every part after the first just before its first spoken
+// line, so a popup it closes after that line has started is in the joined
+// video. Warned before anything records (the popup may not appear in every
+// take), so the guard can move before the line first.
+for (const [i, part] of M.parts.entries()) {
+  if (i === 0 || !part.script) continue;
+  try {
+    const { steps } = parseScript(fs.readFileSync(path.resolve(ROOT, part.script), 'utf8'), { file: part.script });
+    for (const g of guardsAfterFirstLine(steps)) {
+      console.warn(`build: warning: part "${part.name}" closes a popup (the guard on line ${g.guard} of ${part.script}) after its first line (line ${g.say}) starts, and the join keeps that part from just before the line: if the popup appeared, its close is in the video. Move the guard before the line.`);
+    }
+  } catch {
+    // an unreadable script failed its own step already
+  }
+}
+
 // ---- the run journal: one build of a video at a time; an earlier build that
 // was cut off is marked interrupted ----
 journal = openJournal(BUILD, { video: M.name, options: { ...opt } });
@@ -216,6 +236,28 @@ process.on('SIGINT', () => {
   process.exit(130);
 });
 process.on('exit', () => journal?.release());
+
+// ---- preflight: every profile that will record is signed in ----
+// A signed-out profile, or one bouncing through single sign-on, fails a take at
+// its first wait or with net::ERR_ABORTED, often after an earlier part has
+// already recorded. Every part that records is checked first (driver.mjs
+// --preflight: opens its start page, no take), so the build stops before any
+// recording, with how to sign the profile in. A take --resume will skip is not
+// checked.
+if (opt.record && !opt.joinOnly) {
+  for (const part of M.parts) {
+    if (!part.script || (opt.only && opt.only !== part.name)) continue;
+    const dir = path.join(BUILD, part.name);
+    const env = { ...(M.env ?? {}), DEMO_OUT: dir };
+    const args = ['driver.mjs', path.resolve(ROOT, part.script)];
+    // the record step's inputs, worked out as step() does
+    if (opt.resume && journal.canSkip(`${part.name}/record`, journal.inputsOf({ args, env, files: args.filter((a) => path.isAbsolute(a)) }))) continue;
+    fs.mkdirSync(dir, { recursive: true });
+    if (run(`${part.name} preflight`, [...args, '--preflight'], env) !== 0) {
+      fail(`part "${part.name}": the recording profile is not ready (above). Nothing was recorded; sign it in and build again`);
+    }
+  }
+}
 
 // ---- parts ----
 building = true;
@@ -282,7 +324,9 @@ for (const [i, part] of M.parts.entries()) {
     let after = null;
     for (const [label, args] of steps) {
       const key = `${part.name}/${label}`;
-      if (step(key, `${part.name} ${label}`, args, env, { watch: [dir], after }) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}${label === 'record' ? '' : ' --no-record'} (or --resume)`);
+      // compose is the render the system kills when memory runs short
+      const before = label === 'compose' ? () => waitForMemory() : null;
+      if (step(key, `${part.name} ${label}`, args, env, { watch: [dir], after, before }) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}${label === 'record' ? '' : ' --no-record'} (or --resume)`);
       after = key;
     }
     const qa = step(`${part.name}/qa`, `${part.name} qa`, ['qa.mjs', '--frames', path.join(dir, 'qa')], env, { watch: [path.join(dir, 'qa')], after });

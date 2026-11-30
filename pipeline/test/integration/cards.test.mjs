@@ -1,11 +1,14 @@
 // cards.mjs end to end: render the intro and outro, with the presenter avatar
 // on and off, and join them onto a take. Needs ffmpeg; no network, no TTS
-// spend (the avatar clips are the voice, and the plain cards run --no-voice).
+// spend (the avatar clips are the voice, the plain cards run --no-voice, and
+// the voiced ones read a seeded clip cache).
 
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { clipKey, spokenForm, CARD_LUFS } from '../../tts.mjs';
 import {
   hasFfmpeg, tempDir, runStage, makeClip, durationS, hasAudio, pixel, isRed, isBlue, ff,
 } from './helpers.mjs';
@@ -190,6 +193,48 @@ describe('cards.mjs section placement', { skip: !hasFfmpeg && 'ffmpeg not found'
     const at = Number(/section 2: "Second".*, at ([\d.]+)s/.exec(r.out)?.[1]);
     assert.ok(at >= 4.4 && at <= 4.7, `card at ${at}s, expected about 4.5s`);
     assert.doesNotMatch(r.out, /section card "Second \| two": only/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// Card voices levelled to the narration: clips seeded at three levels 14 dB
+// apart come out of cards.mjs within a loudness unit of the narration target,
+// each levelled by a measured static gain. (The spread the old per-clip
+// loudnorm left, 3-3.5 LU, shows only on real voices, not on tones.)
+describe('cards.mjs card voice levels', { skip: !hasFfmpeg && 'ffmpeg not found' }, () => {
+  const loudness = (file) => {
+    const r = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8' });
+    return Number([...r.stderr.matchAll(/I:\s*(-?[\d.]+) LUFS/g)].pop()[1]);
+  };
+
+  test('intro, section and outro voices land on CARD_LUFS whatever level the clips came at', () => {
+    const dir = tempDir('card-levels');
+    const cache = path.join(dir, 'tts');
+    fs.mkdirSync(cache);
+    const voice = { name: 'elevenlabs', voice: 'test-voice' };
+    // a voice-like signal: a tone that comes and goes, at very different levels
+    const seed = (text, db) => ff([
+      '-f', 'lavfi', '-i', 'sine=f=220:d=2.4', '-af', `volume='if(lt(mod(t,0.4),0.3),1,0.05)':eval=frame,volume=${db}dB`,
+      '-c:a', 'libmp3lame', '-q:a', '4', path.join(cache, `${clipKey(voice, spokenForm(text))}.mp3`),
+    ]);
+    seed('Unit Tour. Every card a test can check', 0); // loud
+    seed('Middle.', -12);
+    seed('Thanks for watching. Questions? Reach out', -14); // quiet
+    const take = makeClip(path.join(dir, 'take.mp4'), { color: 'gray', size: `${W}x${H}`, seconds: 8 });
+    const script = path.join(dir, 'levels.demo');
+    fs.writeFileSync(script, ['name: levels', 'intro: Unit Tour | Every card a test can check',
+      'outro: Thanks for watching | Questions? Reach out | help@example.com', '',
+      'beat A', '  card "Middle | a section"', '  say "Line."', ''].join('\n'));
+    const out = path.join(dir, 'out');
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'raw.mp4.narration.json'), JSON.stringify([{ atMs: 3000, text: 'Line.' }]));
+    const r = runStage('cards.mjs', [take, '-o', path.join(dir, 'final.mp4'), '--script', script], {
+      DEMO_OUT: out, DEMO_AVATAR: 'off', ELEVENLABS_API_KEY: 'test-key', DEMO_TTS: 'elevenlabs', DEMO_TTS_VOICE: 'test-voice', TTS_CACHE_DIR: cache,
+    });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /levelled [+-][\d.]+ dB to -16 LUFS/);
+    const levels = ['intro', 'section-1', 'outro'].map((k) => loudness(path.join(out, 'cards', `${k}.mp4`)));
+    for (const l of levels) assert.ok(Math.abs(l - CARD_LUFS) <= 1, `card at ${l} LUFS, expected ${CARD_LUFS} ±1 (${levels.join(', ')})`);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

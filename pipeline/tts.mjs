@@ -329,6 +329,21 @@ export function clipKey(provider, spokenText, ctx = {}) {
 // stages that only look clips up.
 export const shownClipKey = (provider, shownText) => clipKey(provider, spokenForm(shownText));
 
+// The measured length of a line's cached clip, in seconds, or null when it was
+// never rendered (or no voice is set up). The head-trimmed clip narrate.mjs plays
+// wins over the raw one. Only looks: never calls a TTS API.
+export function cachedLineSeconds(shownText, provider = null) {
+  try {
+    const key = shownClipKey(provider ?? pickProvider(), shownText);
+    const file = [`${key}.lead.mp3`, `${key}.mp3`].map((f) => path.join(CACHE, f)).find((f) => fs.existsSync(f));
+    if (!file) return null;
+    const s = audioDuration(file);
+    return s > 0 ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 // Like speak(), with the time of every character of the spoken text when the
 // provider gives it (ElevenLabs), saved beside the clip as <key>.align.json and
 // shifted to the trimmed head. A line already cached without its alignment is
@@ -366,11 +381,50 @@ export async function speakTimed(provider, shownText, around = {}) {
   return { file, cached, trimmedMs, text, alignment };
 }
 
+// Integrated loudness of a clip in LUFS, optionally after `filter` (an ffmpeg
+// audio filter chain), or null when it cannot be measured. ebur128 reports on
+// stderr and exits 0, hence spawnSync.
+export function loudnessOf(file, filter = null) {
+  const res = spawnSync(
+    process.env.FFMPEG || 'ffmpeg',
+    ['-hide_banner', '-nostats', '-i', file, '-af', filter ? `${filter},ebur128` : 'ebur128', '-f', 'null', '-'],
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (res.status !== 0) return null;
+  const found = [...(res.stderr ?? '').matchAll(/I:\s*(-?[\d.]+) LUFS/g)].pop();
+  const lufs = found ? Number(found[1]) : NaN;
+  return Number.isFinite(lufs) && lufs > -70 ? lufs : null;
+}
+
+// How cards.mjs levels a card voice to the narration (see there): the speech
+// expansion narrate.mjs uses, then a static gain from one measurement, then a
+// limiter. Returns [filter, gain in dB or null].
+export const SPEECH_NORM = 'speechnorm=e=3:r=0.0008:l=1';
+export const CARD_LUFS = -16;
+const CARD_MAX_DB = 12; // never trust a measurement enough to swing further
+const LIMIT = 'alimiter=limit=0.84:attack=5:release=50:level=disabled'; // 0.84 ~ -1.5 dBFS
+
+// the audio filter a card voice gets: [filter, the gain it applies (dB) or null]
+export function cardVoiceFilter(measuredLufs, custom = process.env.NARRATION_FILTER) {
+  if (custom) return [custom, null];
+  if (measuredLufs == null) return [`${SPEECH_NORM},loudnorm=I=${CARD_LUFS}:TP=-1.5:LRA=11`, null];
+  const gainDb = Math.max(-CARD_MAX_DB, Math.min(CARD_MAX_DB, CARD_LUFS - measuredLufs));
+  return [`${SPEECH_NORM},volume=${gainDb.toFixed(2)}dB,${LIMIT}`, gainDb];
+}
+
+
+// ffprobe: FFPROBE, else the one beside FFMPEG, else on the PATH (as qa.mjs finds it)
+const FFPROBE =
+  process.env.FFPROBE ||
+  (process.env.FFMPEG
+    ? path.join(path.dirname(process.env.FFMPEG), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe')
+    : 'ffprobe');
+
 export function audioDuration(file) {
   try {
     return Number(
       execFileSync(
-        process.env.FFPROBE || 'ffprobe',
+        FFPROBE,
         ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file],
         { stdio: ['ignore', 'pipe', 'pipe'] },
       )
