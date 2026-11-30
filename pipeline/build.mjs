@@ -74,7 +74,11 @@ const FFPROBE =
 
 // ---- args ----
 const argv = process.argv.slice(2);
-const opt = { record: true, gate: true, joinOnly: false, only: null, resume: false };
+// --out <dir>: an out-of-tree build. Everything it writes goes under <dir> (the
+// build folder <dir>/<name>/, the output <dir>/<output file name>, the music bed),
+// and it records nothing in memory/ or the shared store: what a test, or a
+// trial build that must not count, needs. Inputs are read as usual.
+const opt = { record: true, gate: true, joinOnly: false, only: null, resume: false, out: null };
 let building = false; // set once parts start: from then on fail() records the video's state
 let manifestArg = null;
 for (let i = 0; i < argv.length; i++) {
@@ -84,10 +88,11 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--no-gate') opt.gate = false;
   else if (a === '--join-only') opt.joinOnly = true;
   else if (a === '--resume') opt.resume = true;
+  else if (a === '--out') opt.out = path.resolve(argv[++i] ?? '');
   else if (!manifestArg) manifestArg = a;
   else fail(`unexpected argument ${a}`);
 }
-if (!manifestArg) fail('usage: node build.mjs ../videos/<name>.json [--only <part>] [--no-record] [--no-gate] [--join-only] [--resume]');
+if (!manifestArg) fail('usage: node build.mjs ../videos/<name>.json [--only <part>] [--no-record] [--no-gate] [--join-only] [--resume] [--out <dir>]');
 
 const manifestPath = path.resolve(manifestArg);
 const M = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -95,8 +100,10 @@ for (const k of ['name', 'parts']) if (!M[k]) fail(`manifest needs "${k}"`);
 if (!M.parts.length) fail('manifest has no parts');
 if (opt.only && !M.parts.some((p) => p.name === opt.only)) fail(`no part named "${opt.only}"`);
 
-const BUILD = path.join(DEFAULT_OUT, M.name);
-const OUTPUT = path.resolve(ROOT, M.output ?? `out/${M.name}.mp4`);
+const BUILD = path.join(opt.out ?? DEFAULT_OUT, M.name);
+const OUTPUT = opt.out
+  ? path.join(opt.out, path.basename(M.output ?? `${M.name}.mp4`))
+  : path.resolve(ROOT, M.output ?? `out/${M.name}.mp4`);
 const XF = M.crossfadeS ?? 0.75;
 const LEAD = M.leadS ?? 0.6;
 const TAIL = M.tailS ?? 1.6;
@@ -116,6 +123,7 @@ function fail(msg, outcome = 'failed') {
 
 // the journal -> the shared memory store (quiet when none is configured)
 function mirrorRun() {
+  if (opt.out) return; // an out-of-tree build is not shared
   spawnSync(process.execPath, ['memory.mjs', 'run', 'sync', M.name], { cwd: HERE, stdio: 'inherit', timeout: 60000 });
 }
 
@@ -144,6 +152,7 @@ function partCounts() {
   return M.parts.map((p) => ({ part: p.name, ...(qaCounts(path.join(BUILD, p.name, 'qa', 'qa.json')) ?? { qa: 'not run' }) }));
 }
 function recordState(event) {
+  if (opt.out) return; // an out-of-tree build records no video state
   try {
     const scope = opt.only ? `part ${opt.only}${opt.record ? '' : ', no record'}` : opt.joinOnly ? 'join only' : opt.record ? undefined : 'no record';
     recordVideo(M.name, { type: 'build', scope, parts: partCounts(), ...event });

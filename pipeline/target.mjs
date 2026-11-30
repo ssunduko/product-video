@@ -388,6 +388,60 @@ export function preflightCheckWarnings(checks, seen) {
 // a value shown in a message without giving it away: first character and length
 export const maskValue = (v) => `${String(v).slice(0, 1)}${'·'.repeat(Math.max(0, String(v).length - 1))}`;
 
+// Runs in the page, on the element a hover, click or type acts on (driver.mjs
+// frameBox; puppeteer serialises it, so it stays self-contained). The box the
+// red frame draws round: the element's container when the element is bare text
+// inside one (a label in a field, a name in a list row or menu item), so the
+// frame surrounds the text and its own box instead of crossing them. A
+// container is the nearest ancestor, at most five levels up, that is row-like
+// (tr, li, button, link, label, or role row/option/menuitem/button/tab/listitem)
+// or draws a box (a border, a background or a shadow), at most four lines of
+// the element's height and 95% of the viewport wide. An element that is
+// already such a box returns null: framed as it is. Returns the container's
+// viewport box { l, t, w, h } and the element's own corner { dl, dt }.
+export function frameContainer(node) {
+  const nr = node.getBoundingClientRect();
+  const clear = (c) => !c || c === 'transparent' || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)/.test(c);
+  const drawsBox = (x) => {
+    const cs = getComputedStyle(x);
+    const border = ['Top', 'Right', 'Bottom', 'Left'].some((s) => parseFloat(cs[`border${s}Width`]) > 0 && !clear(cs[`border${s}Color`]));
+    return border || !clear(cs.backgroundColor) || (cs.boxShadow && cs.boxShadow !== 'none');
+  };
+  const rowLike = (x) => /^(TR|LI|BUTTON|A|LABEL)$/.test(x.tagName) ||
+    /^(row|option|menuitem|button|tab|listitem)$/.test(x.getAttribute('role') || '');
+  if (rowLike(node) || (drawsBox(node) && nr.width >= 24 && nr.height >= 18)) return null;
+  let x = node.parentElement;
+  for (let k = 0; k < 5 && x && x !== document.body; k++, x = x.parentElement) {
+    const xr = x.getBoundingClientRect();
+    if (xr.height > Math.max(nr.height * 4, 72) || xr.width > innerWidth * 0.95) break;
+    if (xr.left > nr.left + 1 || xr.top > nr.top + 1 || xr.right < nr.right - 1 || xr.bottom < nr.bottom - 1) continue;
+    if (rowLike(x) || drawsBox(x)) return { l: xr.left, t: xr.top, w: xr.width, h: xr.height, dl: nr.left, dt: nr.top };
+  }
+  return null;
+}
+
+// Runs in the page: a repaint, so the screencast sends a fresh frame (driver.mjs
+// nudge, after a wait resolves). One 1px, all but transparent pixel in the
+// bottom-right corner stays on the page and changes shade on every call. Adding
+// a pixel and removing it again was not enough: when no frame was captured in
+// between, the page ended as it started and a third of the time nothing was
+// sent (the browser test caught it). A pixel that stays changed always differs
+// from the last frame sent. Resolves after two animation frames.
+export function forceRepaint() {
+  return new Promise((done) => {
+    let dot = document.getElementById('__pv_repaint');
+    if (!dot) {
+      dot = document.createElement('div');
+      dot.id = '__pv_repaint';
+      dot.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;pointer-events:none;z-index:2147483647';
+      document.documentElement.appendChild(dot);
+    }
+    dot.dataset.shade = dot.dataset.shade === '1' ? '2' : '1';
+    dot.style.background = `rgba(0,0,0,0.0${dot.dataset.shade})`;
+    requestAnimationFrame(() => requestAnimationFrame(() => done()));
+  });
+}
+
 // Runs in the page (puppeteer serialises it, so it must stay self-contained).
 // Shows `to` wherever the app draws `from`, in every text node, as it draws
 // and whenever it redraws. Longer `from` first, so "Pat Lane" wins over

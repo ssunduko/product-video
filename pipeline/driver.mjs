@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings } from './target.mjs';
+import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings, frameContainer, forceRepaint } from './target.mjs';
 import { compileScript, selectorsSidecarPath } from './script.mjs';
 import { OUT } from './paths.mjs';
 
@@ -512,12 +512,7 @@ async function nudge() {
   try {
     await page.mouse.move(cursor.x + 1, cursor.y);
     await page.mouse.move(cursor.x, cursor.y);
-    await page.evaluate(() => new Promise((done) => {
-      const dot = document.createElement('div');
-      dot.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;background:rgba(0,0,0,0.01);pointer-events:none;z-index:2147483647';
-      document.documentElement.appendChild(dot);
-      requestAnimationFrame(() => requestAnimationFrame(() => { dot.remove(); done(); }));
-    }));
+    await page.evaluate(forceRepaint); // target.mjs
   } catch {
     // a navigation in flight: the new page paints anyway
   }
@@ -714,29 +709,9 @@ async function visibleBox(el, box) {
 // wide. An element that is already such a box is framed as it is. The pointer
 // still goes to the element itself. (User, 2026-11-17: always centre the red
 // box over the text and its surrounding box.)
+// (the in-page part is frameContainer in target.mjs, where a browser test runs it)
 async function frameBox(el, box) {
-  const r = await el
-    .evaluate((node) => {
-      const nr = node.getBoundingClientRect();
-      const clear = (c) => !c || c === 'transparent' || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)/.test(c);
-      const drawsBox = (x) => {
-        const cs = getComputedStyle(x);
-        const border = ['Top', 'Right', 'Bottom', 'Left'].some((s) => parseFloat(cs[`border${s}Width`]) > 0 && !clear(cs[`border${s}Color`]));
-        return border || !clear(cs.backgroundColor) || (cs.boxShadow && cs.boxShadow !== 'none');
-      };
-      const rowLike = (x) => /^(TR|LI|BUTTON|A|LABEL)$/.test(x.tagName) ||
-        /^(row|option|menuitem|button|tab|listitem)$/.test(x.getAttribute('role') || '');
-      if (rowLike(node) || (drawsBox(node) && nr.width >= 24 && nr.height >= 18)) return null;
-      let x = node.parentElement;
-      for (let k = 0; k < 5 && x && x !== document.body; k++, x = x.parentElement) {
-        const xr = x.getBoundingClientRect();
-        if (xr.height > Math.max(nr.height * 4, 72) || xr.width > innerWidth * 0.95) break;
-        if (xr.left > nr.left + 1 || xr.top > nr.top + 1 || xr.right < nr.right - 1 || xr.bottom < nr.bottom - 1) continue;
-        if (rowLike(x) || drawsBox(x)) return { l: xr.left, t: xr.top, w: xr.width, h: xr.height, dl: nr.left, dt: nr.top };
-      }
-      return null;
-    })
-    .catch(() => null);
+  const r = await el.evaluate(frameContainer).catch(() => null);
   if (!r) return box;
   return { x: box.x + (r.l - r.dl), y: box.y + (r.t - r.dt), width: r.w, height: r.h };
 }

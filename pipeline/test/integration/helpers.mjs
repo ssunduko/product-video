@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { requireFfmpegUnderCi } from './ffmpeg-ci.mjs';
+import { requireFfmpegUnderCi, requireChromeUnderCi } from './ffmpeg-ci.mjs';
 
 export const PIPELINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const ROOT = path.join(PIPELINE, '..');
@@ -98,3 +98,16 @@ export function pixel(file, atS, x, y) {
 
 export const isRed = ([r, g, b]) => r > 180 && g < 80 && b < 80;
 export const isBlue = ([r, g, b]) => b > 150 && b > r + 60;
+
+// Chrome for the browser tests, found where driver.mjs looks (CHROME_PATH first).
+export const CHROME = [
+  process.env.CHROME_PATH,
+  ...(process.platform === 'win32'
+    ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+        .filter(Boolean)
+        .map((base) => path.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    : process.platform === 'darwin'
+      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+      : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']),
+].filter(Boolean).find((p) => fs.existsSync(p)) ?? null;
+requireChromeUnderCi(process.env, Boolean(CHROME));

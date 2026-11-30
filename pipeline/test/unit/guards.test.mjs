@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { addedLines, scanLines, mask } from '../../../docs/private-scan.mjs';
-import { requireFfmpegUnderCi } from '../integration/ffmpeg-ci.mjs';
+import { requireFfmpegUnderCi, requireChromeUnderCi } from '../integration/ffmpeg-ci.mjs';
 
 const PAIRS = [
   { from: 'Pat Lane', to: 'Maya Brooks' },
@@ -129,6 +129,12 @@ describe('ffmpeg under CI', () => {
     assert.doesNotThrow(() => requireFfmpegUnderCi({}, false));
     assert.doesNotThrow(() => requireFfmpegUnderCi({ CI: 'false' }, false));
     assert.doesNotThrow(() => requireFfmpegUnderCi({ CI: 'true' }, true));
+  });
+
+  test('missing Chrome fails under CI, skips locally', () => {
+    assert.throws(() => requireChromeUnderCi({ CI: 'true' }, false), /Chrome not found on a CI runner/);
+    assert.doesNotThrow(() => requireChromeUnderCi({}, false));
+    assert.doesNotThrow(() => requireChromeUnderCi({ CI: 'true' }, true));
   });
 });
 
