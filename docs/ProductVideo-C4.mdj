@@ -6536,7 +6536,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: qa.mjs · Node.js + ffmpeg\n\nMeasures what a viewer notices and a stage only warns about: two narration lines at once, a line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, loudness, and a deliverable built from a previous take. Writes a report and a still per line and per flagged range, and exits 1 on any failure."
+              "documentation": "Technology: qa.mjs · Node.js + ffmpeg\n\nMeasures what a viewer notices and a stage only warns about: two narration lines at once, a line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, loudness, and a deliverable built from a previous take. Writes a report and a still per line and per flagged range (a rerun replaces only those, leaving review reports beside them), and exits 1 on any failure."
             },
             {
               "_type": "UMLClass",
@@ -90336,7 +90336,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: videos/*.json\n\nThe parts in recording order, the env every stage gets, the crossfade and the silence to keep either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs."
+              "documentation": "Technology: videos/*.json\n\nThe parts in recording order, the env every stage gets, the crossfade and the silence to keep either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs. Before anything is recorded, the scripts the parts use are checked against their traces (author.mjs)."
             },
             {
               "_type": "UMLClass",

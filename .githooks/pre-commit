@@ -45,4 +45,14 @@ if [ $explainers_status -ne 0 ]; then
   echo "pre-commit: a generated explainer is out of step with its storyboard or flow (above). Regenerate it and commit again." >&2
   status=$explainers_status
 fi
+
+# the repo is public: nothing this machine knows is private may be committed
+# (CI cannot run this: it has none of the private files the terms come from)
+node docs/private-scan.mjs
+private_status=$?
+if [ $private_status -ne 0 ]; then
+  echo "" >&2
+  echo "pre-commit: the commit adds private names or values (above, masked). Replace them and commit again." >&2
+  status=$private_status
+fi
 exit $status

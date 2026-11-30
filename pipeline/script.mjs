@@ -285,6 +285,31 @@ export function sectionCards(steps) {
   return out;
 }
 
+// Sections that start talking before their page has loaded: after a `card`, a
+// page reached by `open` or a `click` needs a `wait` (or `wait ... gone`) before
+// the section's first `say`, or the line plays over a loading page. Returns
+// [{ card, say, nav }] line numbers.
+export function talksBeforeLoad(steps) {
+  const flat = (list) => list.flatMap((s) => (s.op === 'if' ? [s, ...flat(s.children ?? [])] : [s]));
+  const out = [];
+  let card = null;
+  let nav = null;
+  for (const s of flat(steps)) {
+    if (s.op === 'card') {
+      card = s;
+      nav = null;
+    } else if (!card) continue;
+    else if (s.op === 'open' || s.op === 'click') nav = s;
+    else if (nav && (s.op === 'wait' || s.op === 'waitGone')) nav = null;
+    else if (s.op === 'say') {
+      if (nav) out.push({ card: card.lineNo, say: s.lineNo, nav: nav.lineNo });
+      card = null;
+      nav = null;
+    }
+  }
+  return out;
+}
+
 export function parseScript(src, { file = 'script' } = {}) {
   const meta = {
     name: null,
@@ -641,6 +666,16 @@ export function compileScript(
 ) {
   const { meta, sel, steps } = parseScript(src, { file });
   const warnings = [];
+
+  // a section's first line must wait for its page: refuse before a take starts
+  const early = talksBeforeLoad(steps);
+  if (early.length) {
+    throw new Error(
+      `${file}: ${early.length} section(s) start talking before their page has loaded:\n` +
+        early.map((e) => `  card on line ${e.card}: the say on line ${e.say} follows the page change (open or click) on line ${e.nav} with no wait between`).join('\n') +
+        '\nAdd a `wait <what shows when the page is ready>` (or `wait <spinner> gone`) before the say.',
+    );
+  }
 
   // ---- resolve `ask` selectors ----
   // The sidecar beside the script is the default source; `resolved` overrides

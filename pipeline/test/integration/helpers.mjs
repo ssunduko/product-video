@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { requireFfmpegUnderCi } from './ffmpeg-ci.mjs';
 
 export const PIPELINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const ROOT = path.join(PIPELINE, '..');
@@ -25,6 +26,9 @@ export const hasFfmpeg = (() => {
     return false;
   }
 })();
+
+// under CI a missing ffmpeg fails the run instead of skipping (ffmpeg-ci.mjs)
+requireFfmpegUnderCi(process.env, hasFfmpeg);
 
 export const tempDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), `pv-${prefix}-`));
 

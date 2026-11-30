@@ -288,6 +288,42 @@ export function normaliseReplace(pairs) {
   });
 }
 
+// The real values a text still holds: a replaceText `from` (a whole word for a
+// `whole` pair) or a `pattern` match. A script or selector must name what the
+// take shows, the invented value; a real one fails once the swap runs, after
+// live steps may already have happened. Returns [{ index, value }].
+export function realValuesIn(text, pairs) {
+  const s = String(text ?? '');
+  // a `whole` pair swaps only text that is exactly its value (initials, a short
+  // tag), so it counts only as a whole quoted string, never inside other words
+  const quoted = [...s.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => (m[1] ?? m[2]).trim());
+  const hits = [];
+  for (const [index, p] of normaliseReplace(pairs).entries()) {
+    if (p.pattern) {
+      const m = new RegExp(p.pattern).exec(s);
+      if (m && m[0]) hits.push({ index, value: m[0], to: p.to });
+    } else if (p.whole ? quoted.includes(p.from) : s.includes(p.from)) {
+      hits.push({ index, value: p.from, to: p.to });
+    }
+  }
+  return hits;
+}
+
+// The real values a script and its selectors file still hold. Comment lines
+// (and trailing " # comments") are skipped: they never reach the take.
+export function scriptRealValues(script, sidecar, pairs) {
+  const out = [];
+  String(script ?? '').split(/\r?\n/).forEach((line, i) => {
+    if (/^\s*#/.test(line)) return;
+    for (const h of realValuesIn(line.replace(/\s#\s.*$/, ''), pairs)) out.push({ where: `line ${i + 1}`, ...h });
+  });
+  for (const h of realValuesIn(sidecar, pairs)) out.push({ where: 'selectors file', ...h });
+  return out;
+}
+
+// a value shown in a message without giving it away: first character and length
+export const maskValue = (v) => `${String(v).slice(0, 1)}${'·'.repeat(Math.max(0, String(v).length - 1))}`;
+
 // Runs in the page (puppeteer serialises it, so it must stay self-contained).
 // Shows `to` wherever the app draws `from`, in every text node, as it draws
 // and whenever it redraws. Longer `from` first, so "Pat Lane" wins over

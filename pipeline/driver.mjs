@@ -3,8 +3,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTarget, describeTarget, requireCredentials, textReplacer } from './target.mjs';
-import { compileScript } from './script.mjs';
+import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue } from './target.mjs';
+import { compileScript, selectorsSidecarPath } from './script.mjs';
 import { OUT } from './paths.mjs';
 
 // usage: node driver.mjs <scenario.mjs|flow.demo> [--target <name|path>]
@@ -80,6 +80,21 @@ if (typeof run !== 'function') {
 // ---- resolve the target ----
 const target = loadTarget(targetRef ?? process.env.DEMO_TARGET ?? scenario.TARGET);
 console.log(describeTarget(target));
+
+// A script must name what the take shows: the invented values the target swaps
+// in. A real one in a selector or check fails only once the swap has run,
+// mid-take, after live steps may have changed the account. Refuse it now,
+// before Chrome is up.
+if (!/\.(mjs|js)$/i.test(resolvedInput) && target?.replaceText?.length) {
+  const side = selectorsSidecarPath(resolvedInput);
+  const real = scriptRealValues(fs.readFileSync(resolvedInput, 'utf8'), fs.existsSync(side) ? fs.readFileSync(side, 'utf8') : '', target.replaceText);
+  if (real.length) {
+    console.error(`driver: ${inputPath} names ${real.length} real value(s) that the target swaps out, so the take would fail once the swap runs:`);
+    for (const r of real) console.error(`  ${r.where}: "${maskValue(r.value)}" (replaceText[${r.index}]); use the value the take shows, "${r.to}"`);
+    console.error('Fix the trace (or the script), regenerate, and resolve the selectors again.');
+    process.exit(1);
+  }
+}
 
 // target beats scenario: the point of a target is to redirect a flow at another
 // deployment without touching the flow

@@ -603,7 +603,8 @@ const cQa = mk(pkgContainers, 'container', '9 · Quality Gate', 'qa.mjs · Node.
   'Measures what a viewer notices and a stage only warns about: two narration lines at once, a ' +
   'line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, ' +
   'loudness, and a deliverable built from a previous take. Writes a report and a still per line ' +
-  'and per flagged range, and exits 1 on any failure.');
+  'and per flagged range (a rerun replaces only those, leaving review reports beside them), and exits 1 ' +
+  'on any failure.');
 const cBuild = mk(pkgContainers, 'container', 'Build Orchestrator', 'build.mjs · Node.js + ffmpeg',
   'Builds a whole video from its manifest: records and renders every part into its own folder, ' +
   'gates each on the quality gate, trims the silence at each join by measurement, crossfades the ' +
@@ -1752,7 +1753,8 @@ const pkgBuild = pkg(
 // text between two double-dashes as strikethrough.
 const bManifest = mk(pkgBuild, 'component', 'Manifest reader', 'videos/*.json',
   'The parts in recording order, the env every stage gets, the crossfade and the silence to keep ' +
-  'either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs.');
+  'either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs. Before ' +
+  'anything is recorded, the scripts the parts use are checked against their traces (author.mjs).');
 const bFolders = mk(pkgBuild, 'component', 'Part folders', 'paths.mjs · DEMO_OUT',
   "Each part builds in out/{video}/{part}/, so no take overwrites another's fixed-name stage " +
   'files. The TTS clip cache stays shared.');
