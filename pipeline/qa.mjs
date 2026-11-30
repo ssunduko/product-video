@@ -403,9 +403,14 @@ function still(file, atS, name) {
   if (r.status === 0 && fs.existsSync(out)) stills.push({ file: out, video: path.basename(file), atS: Math.round(atS * 100) / 100, for: name });
 }
 
+// what a rerun clears from the frames folder: only what qa.mjs itself writes
+// there (qa.json and its stills, <line|check>-NN.jpg). A review report, the
+// layout report or anything else kept beside them survives the rerun.
+const QA_OWN = /^(qa\.json|[a-z][a-z-]*-\d{2,}\.jpg)$/;
+
 if (opt.frames) {
-  fs.rmSync(framesDir, { recursive: true, force: true });
   fs.mkdirSync(framesDir, { recursive: true });
+  for (const f of fs.readdirSync(framesDir)) if (QA_OWN.test(f)) fs.rmSync(path.join(framesDir, f), { force: true });
   if (narrated && fs.existsSync(narrated)) {
     lines.forEach((c, i) => {
       // mid-line, when the viewer is looking at what is being described

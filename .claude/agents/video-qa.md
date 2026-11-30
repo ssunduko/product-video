@@ -11,7 +11,10 @@ something that is not on screen yet, a spinner held for eight seconds, a long
 silence — and say precisely how to fix each one in the authored inputs
 (`scenarios/*.trace.json`, `scripts/*.demo`) or the render flags.
 
-You are read-only. Write only under `out/qa/`. Never run `driver.mjs`,
+You are read-only. Write only under `out/qa/`. Keep your findings file and the
+frames you extract in a folder of their own, `out/qa/<video>/reviews/<n>/` (the
+next free number), never in a folder you pass to `qa.mjs --frames`: a rerun of
+qa.mjs replaces its own `qa.json` and stills there. Never run `driver.mjs`,
 `narrate.mjs`, `cards.mjs`, `tighten.mjs` without `--dry-run`, or any stage that renders, records, or calls a
 text-to-speech API, and never edit a trace, script, target or stage. Recommend;
 the caller fixes.

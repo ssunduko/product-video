@@ -26,6 +26,16 @@ export const hasFfmpeg = (() => {
   }
 })();
 
+// Locally a missing ffmpeg skips the tests that need it. Under CI it is a broken
+// runner, not a reason to skip: a green check with the integration tests quietly
+// skipped would say nothing. CI (set by GitHub Actions) makes it fail instead.
+export function requireFfmpegUnderCi(env = process.env, available = hasFfmpeg) {
+  if (!available && env.CI && env.CI !== 'false') {
+    throw new Error(`ffmpeg/ffprobe not found (FFMPEG=${env.FFMPEG ?? 'ffmpeg'}) on a CI runner: the integration tests would be skipped. Install ffmpeg in the workflow.`);
+  }
+}
+requireFfmpegUnderCi();
+
 export const tempDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), `pv-${prefix}-`));
 
 // Every variable a stage reads to pick a voice or an avatar, cleared, so a

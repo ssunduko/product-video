@@ -59,6 +59,7 @@ import { DEFAULT_OUT } from './paths.mjs';
 import { staleSources, recordVideo, qaCounts } from './memory.mjs';
 import { INSERTED } from './inserts.mjs';
 import { openJournal } from './runlog.mjs';
+import { scriptProblems } from './author.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -179,6 +180,19 @@ function speech(file) {
 // ---- memory: warn when an app's online feature source has not been synced lately ----
 for (const s of staleSources()) {
   console.warn(`memory: ${s.app} features ${s.lastSyncAt ? `last synced ${s.lastSyncAt}` : 'never synced'} - run the memory agent to pick up changes`);
+}
+
+// ---- the scripts this build records must match their traces ----
+// A trace edited after its script was generated (new intro or outro, a changed
+// step) would otherwise render the old script: cards read the script, not the
+// trace. Checked here, before anything is recorded or rendered.
+if (!opt.joinOnly) {
+  const own = M.parts.filter((p) => p.script && (!opt.only || opt.only === p.name)).map((p) => p.script);
+  const { problems } = own.length ? scriptProblems({ only: own }) : { problems: [] };
+  if (problems.length) {
+    fail(`${problems.length} script(s) out of step with their trace:\n${problems.map((p) => `  - ${p}`).join('\n')}\n` +
+      'Regenerate: cd pipeline && node author.mjs ../scenarios/<name>.trace.json');
+  }
 }
 
 // ---- the run journal: one build of a video at a time; an earlier build that

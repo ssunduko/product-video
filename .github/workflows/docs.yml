@@ -10,8 +10,9 @@
 name: Docs
 
 on:
+  # every pull request, whatever branch it targets: a PR stacked on another
+  # is checked too, not only once it is rebased onto main
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
