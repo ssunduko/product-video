@@ -66,6 +66,11 @@ zoom) is in `memory/pipeline-lessons.md`.
 - Read `memory/pipeline-lessons.md`, the app's `README.md` and the feature's page
   before authoring a trace or recording.
 - Add to `memory/pipeline-lessons.md` anything that would have saved a re-take.
+  The file is generated from the shared memory store (`node pipeline/memory.mjs
+  lessons publish`); a bullet added or edited by hand is imported first, so
+  editing it still works. Lessons Claude proposes from a session wait in
+  `memory.mjs lessons list`: show them to the user and approve, reject or
+  revise only on their word.
 - After each take or review, update the feature page's status and quirks.
 - When the user sets a standing rule, add it to `memory/rules.md` with why and
   the date.
@@ -74,12 +79,13 @@ zoom) is in `memory/pipeline-lessons.md`.
 - Every new video is a new session: before starting work on one (a new flow,
   trace or manifest), run `node pipeline/memory.mjs session video <name>
   --session <id>` with the session id the SessionStart context gives. The
-  SessionEnd hook pushes the conversation and a summary to Zep.
+  SessionEnd hook has Claude extract the session's facts, handoff, summary and
+  proposed lessons into the shared memory store (`memory.mjs extract`).
 - Never write personal data, credentials or internal ids there.
-- Online sources (`memory/sources.json`) are synced by the `memory` agent
+- Online sources (`config/sources.json`) are synced by the `memory` agent
   (`.claude/agents/memory.md`) when the SessionStart hook says they are stale;
-  it reads them through their MCP tools only and pushes pages, traces and
-  manifests to Zep with `node pipeline/memory.mjs zep push`.
+  it reads them through their MCP tools only and indexes pages, traces and
+  manifests into the store with `node pipeline/memory.mjs index`.
 
 ## Videos
 

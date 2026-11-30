@@ -50,8 +50,19 @@ cursor, and a styled window frame.
     paths.mjs       where stages read/write (DEMO_OUT, default out/)
     publish.mjs     publishes a finished video after final approval: Drive and
                     YouTube upload, video state, Jira comment (see "Publish a finished video")
-    memory.mjs      project memory: feature catalogs, source diffs, sync lock, Zep
-                    (see "Project memory")
+    memory.mjs      project memory: feature catalogs, source diffs, sync lock,
+                    the shared memory store (see "Project memory")
+    lessons.mjs     the self-learning loop: evidence, lesson outcomes, what a
+                    lesson needs next, and memory/pipeline-lessons.md to and from the store
+    extract.mjs     Claude reads a finished session for facts, a handoff and
+                    proposed lessons (Claude Code login or the API; see "Shared memory store")
+    runlog.mjs      the run journal: each build step's inputs, files and outcome,
+                    the build lock, and what --resume may skip (see "Resuming a build")
+    store.mjs       the shared memory store: one Weaviate collection of typed
+                    records, or a file standing in for it (see "Shared memory store")
+    memory-index.mjs  what the store knows about the repo: every file and sidecar
+                    (kind, video, app, private, hash, generated from) and each
+                    video's state
     test/           unit/ and integration/ suites, node:test (see "Tests")
   targets/
     signed-in.json          template for an app that needs sign-in
@@ -96,8 +107,11 @@ cursor, and a styled window frame.
                     osv-scanner-pr.yml (dependency scan)
   sample-app/       a small Express app to record against (npm install && npm start)
   sample/           model videos new ones should match: cards, outro, pacing
-  memory/           what the project has learned: rules.md (imported by CLAUDE.md), and
-                    features/<app>/<feature>.md linking each feature to its videos
+  memory/           what the project has learned: rules.md (imported by CLAUDE.md),
+                    pipeline-lessons.md, and features/<app>/<feature>.md linking each
+                    feature to its videos
+  config/           generic settings: sources.json (online feature sources),
+                    destinations.json (where finished videos are published)
   .env.example      template for .env — copy and fill in
   .env              optional, gitignored: KEY=VALUE for env: references in targets
   out/              generated: frames/, frames.json, actions.json, *.mp4, <take>.recordly
@@ -173,7 +187,32 @@ node build.mjs ..\videos\grammar-tour.json                       # the annotated
 node build.mjs ..\videos\<name>.json --only member               # rebuild one part
 node build.mjs ..\videos\<name>.json --only member --no-record   # re-render it, no Chrome
 node build.mjs ..\videos\<name>.json --join-only                 # just re-join and re-check
+node build.mjs ..\videos\<name>.json --resume                    # continue an interrupted or failed build
 ```
+
+**Resuming a build.** Every build keeps a journal, `out/<name>/run.json`
+(`runlog.mjs`), and holds `out/<name>/run.lock` while it runs.
+- **One build at a time.** A second build of the same video is refused while
+  the first runs. A lock whose process is gone (a closed laptop, a killed
+  terminal) means that build was cut off: the next build says which step it
+  stopped in. Ctrl+C marks the step interrupted on the way out.
+- **`--resume` skips what is done.** A step is skipped when it finished in an
+  earlier run, its inputs are the same (its arguments, the manifest's `env`, the
+  files it was given and the previous step's outputs) and the files it wrote are
+  as it left them. The first step that differs runs, and every step after it,
+  because their inputs include its outputs. A file edited by hand counts as a
+  change.
+- **What it can't see.** A step's files are the ones that changed in its folder
+  while it ran, so no stage has to declare them. Settings read from `.env` are
+  not part of a step's inputs: after changing one, build without `--resume`.
+- **A recording is not resumed halfway.** An unfinished `record` step records
+  the take again from the start.
+- **The music step and the join go together.** `music.mjs` mixes into the
+  joined file in place, so when music must run again the join runs again too.
+- **Shared visibility.** After each step the journal is mirrored to the shared
+  memory store (`memory.mjs run sync`) as `run` and `step` records, so anyone
+  can see what is running, finished or was cut off. Resuming itself is local to
+  the machine that holds the files.
 
 ```jsonc
 {
@@ -217,10 +256,9 @@ node build.mjs ..\videos\<name>.json --join-only                 # just re-join 
   - qa counts per part and for the joined video;
   - a history.
 
-  It regenerates the page's "Video status" section from that file. It sends
-  the file to the app's Zep graph, and posts the whole status to the video's
-  thread: the builds, qa counts, review findings and history. So the state is
-  in the video's session and in its user's graph, not only the app graph. Record the visual review with
+  It regenerates the page's "Video status" section from that file, and mirrors
+  the state to the shared memory store (`video sync`): the video, its last build,
+  review and publication, and evidence of what went wrong. Record the visual review with
   `node memory.mjs video review <name> PASS|FAIL --findings <file>`. The status
   then reads one of: not built, build failed, qa failed, awaiting review,
   review failed, done, accepted or published. `node memory.mjs video state <name>` prints it.
@@ -1489,7 +1527,7 @@ ffprobe and refuse anything under 1920x1080, or not H.264 in yuv420p. YouTube
 marks a video HD from the file itself (the API has no setting), so this is the
 only place it can be ensured. A bit rate under 0.4 Mbps only warns.
 
-Where to: `memory/destinations.json` is generic, and no variable names an app.
+Where to: `config/destinations.json` is generic, and no variable names an app.
 Each destination is its own `.env` variable; leave one unset to skip it:
 - `PUBLISH_DEST`: a Google Drive folder, `https://drive.google.com/drive/folders/<id>`;
 - `PUBLISH_YOUTUBE_CHANNEL`: a YouTube channel, as `@handle`, its URL
@@ -1578,9 +1616,8 @@ npm run publish-video -- check acme-tour        # the same, via npm
 After an upload:
 - the video's state is **published**, with the links, the Drive file id, the
   YouTube video id and the destinations;
-- its page and its Zep thread show it;
-- the app's Zep graph states it as plain facts: the video, its ticket, the
-  date and the links.
+- its page shows it, and the shared memory store has its publication record
+  (`video sync`): the destination, the links and the date.
 
 Claude then posts the links on the ticket through the Atlassian MCP tool and
 records the comment with `publish.mjs jira`. Publishing again uploads a new
@@ -1607,7 +1644,7 @@ again.
   - The `.md` pages next to it are **video pages**, one per filmed feature,
     naming the videos that cover it.
 
-Each app can have an online source. `memory/sources.json` is generic: it names
+Each app can have an online source. `config/sources.json` is generic: it names
 no app or location, only how to recognise and read each kind of source (a
 Google Drive folder, for now). The location comes from `.env` as
 `FEATURE_SOURCE`, and the app it feeds as `FEATURE_SOURCE_APP` (no variable is
@@ -1629,50 +1666,33 @@ does the sync, `.claude/agents/memory.md`:
    writes the features they describe into the catalog with `memory.mjs upsert`.
    A feature is matched by name; a new one gets the next `feature-NNN` id.
 4. **It records each file** with `memory.mjs mark`.
-5. **It pushes to Zep** with `memory.mjs zep push`.
+5. **It indexes them** into the shared memory store with `memory.mjs index`.
 6. **`build.mjs` warns too,** at the start of a build, when a source is stale.
 
-Zep Cloud (`@getzep/zep-cloud`, key in `ZEP_API_KEY`) is the searchable store:
-- one graph per app (`productvideo-<app>`) holds:
-  - its catalog, one Zep document per feature;
-  - its video pages;
-  - the flows, traces and manifests those pages name;
-    (generated scripts and the rendered videos are not pushed: scripts are
-    regenerated from traces, and a video's state stands in for the file);
-- `productvideo-project` holds the rules and pipeline notes;
-- each working session is its own thread.
+The searchable, shared memory is Weaviate Cloud (see "Shared memory store"
+below).
 
-A changed document replaces its old episodes, and a full push (no file
-arguments) removes documents whose file is gone. `memory/.zep-state.json` keeps
-this machine's Zep ids and is gitignored.
+**Sessions are attributed to a person** at session start: the hook names
+`MEMORY_USER` (default: `git config user.email`) and the session id. The
+person is not written to the store.
 
-**Sessions are attributed to a person.** Each person is one Zep user, keyed by
-`MEMORY_USER` (default: `git config user.email`). At session start the hook
-opens a Zep thread for the Claude session under that user and tells Claude
-the session id, so each session can be traced to who ran it.
+**Every session leaves what is worth keeping.** A SessionEnd hook
+(`node pipeline/memory.mjs session end`) starts the extraction in the
+background (see "What a session leaves behind" below). It keeps the session's
+facts, a handoff, proposed lessons, and a summary built from the record, not by
+a model: the prompts, files changed, commits and pull requests, and where it
+ended. `session end --dry-run --transcript <jsonl>` shows that summary. The
+transcript itself stays where Claude Code keeps it.
 
-**Sessions are pushed as they happen.** A Stop hook
-(`node pipeline/memory.mjs session flush`) pushes the new turns after every
-Claude turn, quietly, so a session shows up in Zep while it runs. A lock keeps
-a turn's push and the session's end from overlapping.
+**Every new video is a new session.** Before starting work on a new video (a
+new flow, trace or manifest), Claude runs
+`node pipeline/memory.mjs session video <name> --session <id>`. The store hears
+which video the session works on, and the video's brief is shown.
 
-**Every session ends with a summary.** A SessionEnd hook
-(`node pipeline/memory.mjs session end`) reads the session's transcript and
-pushes to its thread:
-- what the person typed and what Claude answered, with tool output and
-  subagents' work left out, and emails and phone numbers masked;
-- a summary built from the record, not by a model: who, when, the prompts,
-  files changed, commits and pull requests, and where it ended.
-
-A resumed session pushes only what is new. Run
-`session end --dry-run --transcript <jsonl>` to see what would be sent.
-
-**Every new video is a new session.** Before starting work on a new video
-(a new flow, trace or manifest), Claude runs
-`node pipeline/memory.mjs session video <name> --session <id>`. That closes
-the current thread with its summary and opens a new one named for the video,
-so each video's work is a session of its own in Zep, even mid-conversation.
-Notes can still be added by hand with `zep session --session <id>`.
+**Earlier sessions can be backfilled.** `memory.mjs backfill` queues every
+earlier transcript of this project that Claude Code still keeps (the current
+session excepted) for extraction, which the following session starts then run a
+few at a time (Claude Code usage: about one session's worth each).
 
 **Private apps stay out of the repo.** An app's target, flows, traces,
 scripts, manifests, catalog and brand files can be kept out of the repo by
@@ -1685,20 +1705,172 @@ keys.
 
 ```bash
 cd pipeline
-node memory.mjs status                       # apps, catalogs, sources, last sync, Zep configured?
+node memory.mjs status                       # apps, catalogs, sources, last sync, store configured?
 node memory.mjs source acme                # the source's kind, id, and the tools to list/read it
 node memory.mjs diff acme list.json        # remote listing vs the lock
 node memory.mjs baseline acme list.json
 node memory.mjs upsert acme found.json --source "Surveys Rollout One-Pager.pdf"
 node memory.mjs mark acme <fileId> --title "<t>" --modified <iso> --kind feature --features feature-262
 node memory.mjs synced acme
-node memory.mjs zep push                     # changed catalog features, pages, traces, manifests
-node memory.mjs session video acme-tour --session <id>   # a new video: a new session in Zep
-node memory.mjs session end --dry-run --transcript <jsonl>   # what the SessionEnd hook would push
-node memory.mjs zep session --session <id> --title "2026-10-23 acme tour" --file notes.md
-node memory.mjs zep search "where is the reports page" --app acme
+node memory.mjs session video acme-tour --session <id>   # this session now works on acme-tour
+node memory.mjs session end --dry-run --transcript <jsonl>   # the summary a session leaves
+node memory.mjs backfill --dry-run           # earlier sessions not yet extracted
+node memory.mjs index --dry-run              # what the shared store would be sent
+node memory.mjs index                        # every file, sidecar and video state -> the store
+node memory.mjs store status                 # where the store is, records by type
+node memory.mjs recall "do red frames cross the text" --app acme   # search the store
+node memory.mjs extract --session <id> --dry-run   # what a session's extraction would send, and how
+node memory.mjs brief --video acme-tour     # a video's state, last handoff and facts
+node memory.mjs lessons list                 # proposed lessons, and ones to revise or promote
+node memory.mjs lessons approve 3fa2c1 --public --section Explainers
+node memory.mjs lessons publish --dry-run    # what memory/pipeline-lessons.md would become
+node memory.mjs improvements list            # proposed and approved pipeline changes
 npm run memory -- status                     # the same, via npm
 ```
+
+### Shared memory store
+
+The pipeline's memory is Weaviate Cloud, one store shared by everyone who works
+on the pipeline. The repo's files stay the source of truth: the store indexes
+them so anyone can ask about them, and will add what files never held (session
+facts, lessons, run history).
+
+- **One collection of typed records.** Weaviate's Free plan allows one
+  collection, so every record sits in `Memory` with a `type` (`file`, `video`,
+  `build`, `review`, `publication`, and later `fact`, `lesson`, `run` and
+  others). A record is keyed by its type and key, so writing it again replaces
+  it. Only types meant for semantic search carry `text`, the one field that is
+  embedded (Weaviate Embeddings), so the rest spend no embedding requests. A
+  `video` record carries one line about the video (its title, status, last
+  build, review and publication), embedded again only when one of those
+  changes; `file`, `build`, `review`, `publication`, `session`, `run` and
+  `step` records carry none, being looked up by exact fields (their words are
+  searchable elsewhere: file contents as chunks, failures as evidence, sessions
+  as facts).
+- **`memory.mjs index`** walks `input/`, `scenarios/`, `scripts/`,
+  `explainers/`, `videos/`, `memory/` and each video's folder in `out/` (not
+  caches such as `out/tts/`). Each file is recorded with its kind (flow, trace,
+  script, selectors, storyboard, manifest, video state, narration, timing,
+  qa, ...), its video, its app, whether git ignores it (`private`), a hash
+  (size and time for files over 8 MB) and what it was generated from: a
+  generated script from its trace, an explainer's files from its storyboard and
+  flow, a build's files from its manifest. Each video's state becomes a `video`
+  record and its last build, review and publication. Only what changed is
+  written; files that are gone are removed.
+- **`memory.mjs video sync`** (run by `build.mjs` after every build) mirrors that
+  video's state to the store.
+- **Search: `memory.mjs recall "<question>"`.** `index`
+  also cuts the readable files into `chunk` records of about 300 tokens, one
+  idea each, titled by their heading path: feature pages, app rules, project
+  memory (rules and the other `memory/*.md` pages), flows, explainer narration
+  as it is heard (markers and spoken forms removed), each catalog feature, and
+  each manifest's title and description. A chunk changes with its file and goes
+  when its file goes. `memory/pipeline-lessons.md` is not chunked: it is
+  generated from the `lesson` records, which recall already finds, so each
+  lesson shows up once. A hit without a title (a lesson, fact or improvement)
+  is shown by its first words, its kind and status, and its key. On Weaviate, recall is a hybrid search (keywords and meaning together,
+  over title and text); the file stand-in ranks by keywords (BM25). `--app`,
+  `--video` and `--type` (chunk, fact, video, lesson, evidence, improvement)
+  narrow it first; `--json` for tools. Search by meaning answers "about what";
+  for an exact state ("which videos are not published yet") use `brief` or
+  `video state`, which filter on the status itself. About 500 chunks cover this repo today, well within
+  the Free plan's 2,000 embedding requests a day; only changed chunks are sent
+  again.
+- **Without a cluster**, `WEAVIATE_URL=file:<path>` keeps the same records in a
+  JSON file: the tests use it, and so can a dry look at what would be sent.
+
+**What a session leaves behind.** When a Claude Code session ends, the
+SessionEnd hook starts `memory.mjs extract` in the background, so it outlives the
+session. Claude reads the session's turns, masked (no tool output, emails and phone
+numbers hidden), with the facts already known, and returns, checked against a
+schema:
+- **facts:** decisions with their reason, findings and the person's preferences,
+  one self-contained statement each. A fact said again is the same record; one
+  Claude says replaces an older fact marks that one superseded.
+- **a handoff** per video: what was being done, the next step, open questions.
+  The next one for the same video replaces it.
+- **proposed lessons and improvements,** each with the evidence from the
+  session. Nothing proposed is applied: they wait for a person's approval.
+
+All of it is stored as private records (a conversation can mention any app).
+Raw turns are not copied to the store: the Free plan's 100,000 objects would
+not hold them for long, and what a later session needs is what was extracted.
+The transcript stays on the machine where Claude Code keeps it.
+
+How Claude is reached depends on where the pipeline runs (`MEMORY_EXTRACT_VIA`):
+- **`claude-code`** runs a one-off `claude -p` under the machine's Claude Code
+  login: no key, the person's own plan. It loads no project settings (so no
+  hooks: an extraction never starts another), saves no session, uses no tools,
+  runs outside the repo and never sees `ANTHROPIC_API_KEY`, which would switch it
+  to that key's billing. Not `--bare`: that mode only takes an API key.
+- **`api`** uses the Anthropic API (official SDK) with `ANTHROPIC_API_KEY`, for
+  a server or CI: Claude Opus 5.5 by default, JSON-schema output, server-side
+  fallbacks on a declined request.
+- **`auto`** (the default) picks `api` when a key is set, else `claude-code`
+  when `claude` is installed.
+
+An extraction that never finished (laptop closed, offline) is restarted by the
+next session's start, at most hourly. Several waiting sessions run one after
+another in one background process (`extract --sessions <id,id>`), never side by
+side. `memory.mjs extract --session <id>
+--dry-run` shows what would be sent and how; `--print-prompt` prints it.
+
+**What a session starts with.** The SessionStart hook adds a brief to the
+context: the open videos, the last handoffs, and how many lessons and
+improvements await review. `memory.mjs session video <name>` (and `memory.mjs
+brief --video <name>`) shows that video's state, its last handoff and its
+current facts.
+
+**How the pipeline learns.** Lessons and improvements come from what actually
+happened, are approved by a person, and are kept only while they keep working.
+
+1. **Evidence is recorded automatically** (`evidence` records): a build that
+   failed or failed the quality gate, a failed visual review, a build accepted
+   with open findings (from each video's state, on `video sync` and `index`),
+   and a build step that failed or was cut off (from the run journal, on `run
+   sync`). The extraction sees the latest evidence.
+2. **Claude proposes** at session end: lessons (what to do differently, with the
+   evidence) and improvements (a change to the code or design, what it touches
+   and what it prevents).
+3. **A person decides.** `memory.mjs lessons list` shows what waits;
+   `lessons approve <key> [--public] [--section <s>] [--text <t>]`, `reject`,
+   `revise <key> --text <t>`, `retire`, `promote`. An approved lesson is
+   private unless `--public`; only public lessons go into the repo file. An
+   approved improvement is made on its own branch and PR, then marked `improvements
+   done <key> --pr <url>`.
+4. **Every later session reports outcomes:** for each published lesson it put to
+   the test, whether the lesson held or broke. A break is also evidence. Only a
+   session that began after the lesson was published can test it: a backfilled
+   or archived session is where lessons came from, and judging them by it would
+   count their origin as a break.
+5. **The record decides what is proposed next.** Five holds and no break: ready to
+   become a standing rule (`lessons promote` prints it for `memory/rules.md`).
+   Two breaks: needs revising, since a lesson that is ignored needs a check in
+   code, not a reminder. The brief at session start says how many of each.
+
+**`memory/pipeline-lessons.md` is generated from the store** (`memory.mjs lessons
+publish`, then the usual branch and PR). The title, the introductions and the
+section headings stay as people wrote them; the bullets are the published,
+public lessons, in their sections, new ones at the end of theirs (a section the
+file lacks is added at the end). A bullet added or edited by hand is imported
+first, matched by its section and bold title, so editing the file still works.
+A revised, retired or private lesson leaves the file. The first publish of the
+current file changes nothing but a few stray blank lines between bullets.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MEMORY_LESSONS_FILE` | `memory/pipeline-lessons.md` | the lessons file `lessons publish` writes; the tests use a copy |
+| `MEMORY_EXTRACT_VIA` | `auto` | how Claude is reached for extraction: `auto`, `claude-code` or `api` |
+| `MEMORY_EXTRACT_MODEL` | Claude Code's own model; `claude-opus-5-5` on the API | the model that extracts |
+| `ANTHROPIC_API_KEY` | none | the key for `api` mode; never passed to `claude -p` |
+| `MEMORY_CLAUDE_BIN` | `claude` | the Claude Code command; the tests point it at a stand-in |
+| `MEMORY_STORE_STATE` | `memory/.store-state.json` | this machine's record of ended and extracted sessions (gitignored; the log is `memory/.extract.log`); the tests move it |
+| `MEMORY_EXTRACTING` | unset | set to `1` inside an extraction's own processes, so the hooks stand down there |
+| `WEAVIATE_URL` | none | `https://<cluster>` (Weaviate Cloud), `http://localhost:8080` (a local Weaviate), or `file:<path>` (a file standing in for it) |
+| `WEAVIATE_API_KEY` | none | the cluster's API key (the Admin key, per Weaviate's client docs) |
+| `WEAVIATE_GRPC_PORT` | `50051` | a local Weaviate's gRPC port |
+| `WEAVIATE_VECTORIZER` | `weaviate` on Weaviate Cloud, `none` locally | how `text` is embedded: Weaviate Embeddings, or not at all |
+| `WEAVIATE_COLLECTION` | `Memory` | the collection; the tests use one of their own and delete it |
 
 `node docs/check.mjs` fails if a `videos/*.json` isn't named on a video page.
 
@@ -1742,8 +1914,8 @@ node docs/check.mjs --ci    # also fail if regenerating changed a committed file
   | every pipeline file is in an L3 | a `pipeline/*.mjs` file is named by no L3 diagram title or component |
   | every dependency is drawn | a `dependencies` entry in `pipeline/package.json` is named by no element, so a new client library (an outside service) cannot arrive undrawn |
 
-  These were added after `memory.mjs` and Zep Cloud reached `main` drawn on L2
-  only: the earlier rules passed because the model mentioned both once.
+  These were added after `memory.mjs` and its first cloud store reached `main`
+  drawn on L2 only: the earlier rules passed because the model mentioned both once.
 
 **Where it runs**
 
@@ -1768,8 +1940,8 @@ npm run test:integration   # the real CLIs end to end; needs ffmpeg (about a min
 
 | Suite | Folder | Covers |
 |---|---|---|
-| unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering, routes, badges and partial paths (`diagram.mjs`); explainer specs, shot spans, cues on seconds, markers and words, progress and frame keys (`explainer.mjs`); the layout gate (`explainer.mjs`); hand-drawn strokes, blocks, node images, split panels, marks and cue offsets (`sketch.mjs`, `diagram.mjs`, `explainer.mjs`); the icons look (accent titles, discs, chips, level arrows, a panel title that fits), moving nodes and the overlap exemption; what a storyboard generates and refuses (`explainer-author.mjs`); the script language, character times to words, the narration timeline, estimates and subtitle cues (`voiceover.mjs`), the timed ElevenLabs call (`tts.mjs`, `fetch` stubbed) |
-| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice; `publish.mjs` subtitles for a built explainer of generated media under a music bed (each line and each piece of a long one on its spoken words, the intro found on the voice-only track); `voice-design.mjs` against a local stand-in for the ElevenLabs API (previews, create, a refusal) and `voiceover.mjs` with delivery settings and per-step tones from a seeded cache |
+| unit | `pipeline/test/unit/` | voice choice and the avatar switch (`tts.mjs`, `fetch` stubbed); the script language (`script.mjs`); trace authoring and narration budgeting (`author.mjs`); brand colour helpers (`brand.mjs`); stills timing, card holds and window detection (`inserts.mjs`); capture size (`paths.mjs`); target text patterns and styles (`target.mjs`); the music spec, speech spans, bed gain and the vendored engine's determinism (`music.mjs`); diagram specs, flow ranks, label-sized layout, arrow ends, icons and step rendering, routes, badges and partial paths (`diagram.mjs`); explainer specs, shot spans, cues on seconds, markers and words, progress and frame keys (`explainer.mjs`); the layout gate (`explainer.mjs`); hand-drawn strokes, blocks, node images, split panels, marks and cue offsets (`sketch.mjs`, `diagram.mjs`, `explainer.mjs`); the icons look (accent titles, discs, chips, level arrows, a panel title that fits), moving nodes and the overlap exemption; what a storyboard generates and refuses (`explainer-author.mjs`); the script language, character times to words, the narration timeline, estimates and subtitle cues (`voiceover.mjs`), the timed ElevenLabs call (`tts.mjs`, `fetch` stubbed); the shared memory store's record ids and rules, its file stand-in, what each path is indexed as, lineage, video state records and syncing only what changed (`store.mjs`, `memory-index.mjs`); the run journal's signatures, changed files, lock and stale lock, input chain, skip rules and store records (`runlog.mjs`); chunking by heading and paragraph, catalog, manifest and narration chunks, keyword ranking, search within types and filters, chunks kept in step with their files (`memory-index.mjs`, `store.mjs`); the extraction prompt (masked, bounded), how Claude is reached where the pipeline runs, the strict schema, and what an answer becomes in the store (`extract.mjs`); the lessons file round trip (the committed file too), stable keys, new lessons in their section, evidence from video states and run journals, and when a lesson is ready to promote or needs revising (`lessons.mjs`) |
+| integration | `pipeline/test/integration/` | `author.mjs` -> `script.mjs` -> loading the scenario, in a temp folder; `author.mjs --check` on the committed traces; `cards.mjs` with the avatar on, off, with a clip missing and with a bad `DEMO_AVATAR`, checking durations, audio and pixels in the rendered cards; `music.mjs` on generated audio (the bed in the pauses, ducked under the voice, the video copied, a looping file, refusals); `diagram.mjs` from the command line (a PNG per step, sizes, the example spec, icon search); `inserts.mjs` on a generated carded video (a diagram full-frame with no take between card and steps, a screenshot in the app window); `explainer.mjs` from the command line (size, length and frame count, building up over time, the same twice, narration timing, stills, the example, refusing a missing cue); `voiceover.mjs` from a seeded clip cache (track length and loudness, speech where the timing says, markers, holds, `--estimate`, `narration.json`) and `explainer.mjs --audio` laying it under the pictures; `explainer.mjs --check` (PASS, WARN and a FAIL that stops before encoding) and `--stills`; `explainer-author.mjs` in a temp folder (generate, then `--check` catching a hand edit, a changed flow and a missing sidecar; the committed example) and the generated sketch3d shots drawn into a frame (panel, ticks, a cross, an image); an icons-look split still (backdrop, logo, filled checkboxes, a cross box, the white card) and the same still twice; `publish.mjs` subtitles for a built explainer of generated media under a music bed (each line and each piece of a long one on its spoken words, the intro found on the voice-only track); `voice-design.mjs` against a local stand-in for the ElevenLabs API (previews, create, a refusal) and `voiceover.mjs` with delivery settings and per-step tones from a seeded cache; `memory.mjs index` and `store status` on this repo into the file stand-in (kinds, videos, lineage of the committed examples; a second run and a dry run write nothing), `memory.mjs recall` finding the rule asked about and narrowed by type and app, and the store (records and search) against a real Weaviate (a container in CI, skipped where `WEAVIATE_TEST_URL` is unset); resumable runs with real processes (a build killed mid-step, a second build refused meanwhile, `--resume` skipping what finished, a hand-edited file running its step again) and `memory.mjs run sync` into the file stand-in; session extraction through a stand-in `claude` that checks how it is called and a local stand-in for the Anthropic API that checks the request (schema, fallbacks), superseding, the brief, the SessionEnd hook extracting in the background, and the hooks standing down inside an extraction; the self-learning loop from the command line on a copy of the lessons file (import, a proposed lesson approved into its section, held and broken outcomes reaching the list and the brief, revise, promote, retire, an improvement approved and done) |
 
 Neither suite calls a text-to-speech API, a browser or the app: the avatar
 clips and the take are solid-colour stand-ins made with ffmpeg, and the voice

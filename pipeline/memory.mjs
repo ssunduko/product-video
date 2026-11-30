@@ -1,9 +1,10 @@
-// Project memory: each app's feature catalog, its online source, and Zep.
+// Project memory: each app's feature catalog, its online source, and the shared
+// memory store (Weaviate, store.mjs) that everyone working on the pipeline uses.
 //
 // An app is a folder memory/features/<app>/. Its feature catalog,
 // data/features.json, is the initial feature set (one document per feature);
 // the other .md pages there are written by video work, one per filmed feature.
-// memory/sources.json is generic: it names no app or location. The online
+// config/sources.json is generic: it names no app or location. The online
 // source comes from .env as FEATURE_SOURCE, for the app FEATURE_SOURCE_APP names
 // (no app in a variable name), and its kind (a Google Drive folder, ...) is
 // recognised from that value.
@@ -11,9 +12,9 @@
 // Only Claude can read those sources (they are MCP tools, not APIs this
 // process can call), so the memory agent (.claude/agents/memory.md) lists the
 // source, hands the listing to `diff`, reads what changed, and merges the
-// features it found with `upsert`. This file keeps the bookkeeping and Zep:
+// features it found with `upsert`. This file keeps the bookkeeping and the store:
 //
-//   node memory.mjs status [--json]            apps, catalog size, source, last sync, Zep configured?
+//   node memory.mjs status [--json]            apps, catalog size, source, last sync, store configured?
 //   node memory.mjs hook                       SessionStart hook: tell Claude to run the memory agent
 //   node memory.mjs source <app>               the app's source: kind, id, and the tools to list/read it
 //   node memory.mjs diff <app> <listing.json>  remote listing vs the app's data/sources.lock.json
@@ -25,12 +26,12 @@
 //                                              into the catalog; prints the ids it touched
 //   node memory.mjs mark <app> <fileId> --title <t> --modified <iso> --kind feature|index|skip [--features <ids>]
 //   node memory.mjs synced <app>               stamp the app's last full sync
-//   node memory.mjs zep push [files...]        catalogs, video pages, rules, pipeline notes, traces, manifests
-//                                              -> Zep (no files: everything; unchanged ones are skipped)
-//   node memory.mjs session video <name> [--session <id>]   a new video: a new Zep session (thread) from here on
-//   node memory.mjs session flush [--session <id>]   Stop hook: push the new turns after every Claude turn
-//   node memory.mjs session end [--session <id>] [--transcript <jsonl>]
-//                                              SessionEnd hook: push the conversation and a summary per thread
+//   node memory.mjs session video <name> [--session <id>]   from here on this session works on that
+//                                              video: the store hears it, and the video's brief is shown
+//   node memory.mjs session end [--session <id>] [--transcript <jsonl>] [--dry-run]
+//                                              SessionEnd hook: record the end, start the extraction
+//   node memory.mjs backfill [--dry-run]       queue earlier sessions Claude Code still keeps for
+//                                              extraction; session starts extract them
 //   node memory.mjs video state <name> [--json]  a video's status, last build, review, history
 //   node memory.mjs video review <name> PASS|FAIL [--findings <file|->] [--note <t>]
 //                                              record the visual review (video-qa)
@@ -38,23 +39,33 @@
 //                                              the user accepts the last build with its open
 //                                              findings, so publish.mjs allows it. Recorded
 //                                              as an acceptance, never as a PASS
-//   node memory.mjs video sync <name>         the state to Zep (build.mjs runs it after every build)
-//   node memory.mjs zep session [--session <id>] --title <t> --file <md|->
-//                                              notes -> the Claude session's Zep thread (or a new one)
-//   node memory.mjs zep search <query> [--app <app>]       facts from Zep
+//   node memory.mjs video sync <name>         the state to the store (build.mjs runs it after every build)
+//   node memory.mjs index [--dry-run]         every file, sidecar and video state -> the store
+//                                              (WEAVIATE_URL; only what changed is written)
+//   node memory.mjs store status [--json]     the store: where it is and how many records of each type
+//   node memory.mjs recall "<question>" [--app <app>] [--video <name>] [--type chunk,...] [--limit n] [--json]
+//                                              search the store: pages, rules, lessons, flows, narration,
+//                                              catalog features, facts, lessons (hybrid on Weaviate)
+//   node memory.mjs extract --session <id> [--transcript <jsonl>] [--via api|claude-code] [--dry-run] [--print-prompt]
+//                                              Claude keeps a finished session's facts, handoff and proposed
+//                                              lessons in the store (the SessionEnd hook starts it in the background)
+//   node memory.mjs brief [--video <name>]    what the store says is open: videos, the last handoff, facts,
+//                                              lessons awaiting review (SessionStart prints it)
+//   node memory.mjs lessons list [--status proposed|published|...|all] [--json]
+//   node memory.mjs lessons approve <key> [--public] [--section <s>] [--text <t>] | reject <key> [--reason <r>]
+//                         | revise <key> --text <t> | retire <key> [--reason <r>] | promote <key>
+//   node memory.mjs lessons publish [--dry-run]   memory/pipeline-lessons.md from the published lessons
+//                                              (bullets added or edited by hand are imported first)
+//   node memory.mjs improvements list|approve|reject|done <key> [--pr <url>] [--reason <r>]
+//   node memory.mjs run sync <name> [--journal <run.json>]
+//                                              a build's run journal (out/<name>/run.json) -> the store
+//                                              (build.mjs runs it after every step)
 //
-// Zep: Zep Cloud via @getzep/zep-cloud, key in ZEP_API_KEY (.env). One graph per
-// app (productvideo-<app>) holds its catalog (one Zep document per feature), its
-// video pages, and the traces and manifests a page of it names; the graph
-// productvideo-project holds the rules and pipeline notes. A changed document
-// replaces its old episodes.
-//
-// Sessions are attributed: every Claude session belongs to a user (MEMORY_USER,
-// else git's user.email), one Zep user per person. The SessionStart hook opens the
-// session's thread under that user; the SessionEnd hook pushes what was typed and
-// answered (tool output left out, emails and phone numbers masked) and a summary.
-// A new video starts a new thread (`session video <name>`), so each video is a
-// session of its own.
+// Sessions: the SessionStart hook names who the session is attributed to
+// (MEMORY_USER, else git's user.email; never written to the store) and adds the
+// store's brief; the SessionEnd hook starts the extraction, which keeps the
+// session's facts, handoff, summary and proposed lessons. The transcript itself
+// stays where Claude Code keeps it.
 //
 // MEMORY_MAX_AGE_H (default 24): a source synced longer ago than this is stale,
 // which the hook and build.mjs report.
@@ -64,16 +75,26 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import { loadTarget } from './target.mjs';
+import { openStore, TYPES, SEARCHABLE } from './store.mjs';
+import { indexRepo, videoRecords, syncRecords } from './memory-index.mjs';
+import { runRecords } from './runlog.mjs';
+import { DEFAULT_OUT } from './paths.mjs';
+import { parseLessonsFile, renderLessonsFile, lessonsFromFile, fileLessonKey, titleOf, dataOf, nextFor, evidenceFromState, evidenceFromJournal, applyOutcome } from './lessons.mjs';
+import { buildPrompt, extractionMode, viaClaudeCode, viaApi, extractionRecords, findTranscript } from './extract.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.join(HERE, '..');
 const MEMORY = path.join(ROOT, 'memory');
 const FEATURES = path.join(MEMORY, 'features');
-const SOURCES = path.join(MEMORY, 'sources.json');
-const ZEP_STATE = path.join(MEMORY, '.zep-state.json'); // per machine, gitignored
-const EPISODE_CHARS = 9000; // Zep caps an episode's data at 10k characters
+const SOURCES = path.join(ROOT, 'config', 'sources.json');
+// sessions this machine ended and their extraction (per machine, gitignored)
+// (MEMORY_STORE_STATE moves both, for the tests)
+const STORE_STATE = process.env.MEMORY_STORE_STATE ? path.resolve(process.env.MEMORY_STORE_STATE) : path.join(MEMORY, '.store-state.json');
+const EXTRACT_LOG = `${STORE_STATE.replace(/\.json$/, '')}.extract.log`.replace('.store-state.extract.log', '.extract.log');
+// set in the extraction's own processes: the hooks stand down there
+const EXTRACTING = () => process.env.MEMORY_EXTRACTING === '1';
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 const maxAgeH = () => Number(process.env.MEMORY_MAX_AGE_H || 24);
 
@@ -144,7 +165,7 @@ function needSource(app) {
   const a = appInfo(app);
   if (!fs.existsSync(path.join(FEATURES, app))) fail(`unknown app "${app}" (no memory/features/${app}/)`);
   if (!a.location) fail(`no source for ${app}: set ${a.envVar} and ${a.envVar}_APP=${app} in .env`);
-  if (!a.kind) fail(`${a.envVar} is not a kind memory/sources.json knows (${Object.keys(config().kinds).join(', ')})`);
+  if (!a.kind) fail(`${a.envVar} is not a kind config/sources.json knows (${Object.keys(config().kinds).join(', ')})`);
   return a;
 }
 
@@ -299,13 +320,13 @@ function status(json) {
       envVar: a.envVar,
     };
   });
-  const zep = Boolean(process.env.ZEP_API_KEY);
-  if (json) return console.log(JSON.stringify({ apps: rows, zep, maxAgeH: maxAgeH() }, null, 2));
+  const store = Boolean(process.env.WEAVIATE_URL);
+  if (json) return console.log(JSON.stringify({ apps: rows, store, maxAgeH: maxAgeH() }, null, 2));
   for (const r of rows) {
     console.log(`${r.app}: ${r.catalog ?? 'no catalog'}; ${r.videoPages} video page(s)`);
     console.log(`  source: ${r.source ? `${r.source}, ${r.remoteFiles} file(s) tracked, ${r.age}${r.stale ? '  STALE' : ''}` : `none (set ${r.envVar} and ${r.envVar}_APP=${r.app} in .env to sync one)`}`);
   }
-  console.log(`zep: ${zep ? 'ZEP_API_KEY set' : 'ZEP_API_KEY not set (add it to .env)'}`);
+  console.log(`store: ${process.env.WEAVIATE_URL ? 'WEAVIATE_URL set (memory.mjs store status)' : 'WEAVIATE_URL not set (add it to .env)'}`);
 }
 
 // who is running this session: MEMORY_USER, else git's user.email, else the OS account
@@ -323,6 +344,7 @@ export function currentUser() {
 
 // SessionStart hook: attribute the session to its user, and hand Claude the sync job when a source is stale
 async function hook() {
+  if (EXTRACTING()) return process.stdout.write('{}');
   let payload = {};
   if (!process.stdin.isTTY) {
     try {
@@ -332,51 +354,27 @@ async function hook() {
   const user = currentUser();
   const session = payload.session_id ?? null;
   const lines = [`Project memory: this Claude session${session ? ` (${session})` : ''} is attributed to ${user.id}.`];
-  if (process.env.ZEP_API_KEY && session) {
-    try {
-      const thread = await sessionThread(session, user, payload.source ?? 'startup', payload.transcript_path ?? null);
-      lines.push(
-        `It is Zep thread ${thread}. The conversation and a summary go there when the session ends (SessionEnd hook).`,
-        `Starting work on a new video (a new flow, trace or manifest)? First run: node pipeline/memory.mjs session video <name> --session ${session} - the video becomes a new session in Zep.`,
-        `Notes by hand: node pipeline/memory.mjs zep session --session ${session} --title "<topic>" --file <notes.md>`,
-      );
-    } catch (e) {
-      lines.push(`Could not open its Zep thread: ${e.message}`);
-    }
-  }
   const stale = staleSources();
   if (stale.length) {
     lines.push(
       `Project memory: ${stale.map((s) => `${s.app} features ${ageText(s.ageH)}`).join('; ')}.`,
-      'Before other work, launch the memory agent (.claude/agents/memory.md; if the type is not registered, a general-purpose agent with that file as its instructions) to check the online sources for deltas and update the feature catalogs and Zep. It only reads remote sources; tell the user what changed.',
+      'Before other work, launch the memory agent (.claude/agents/memory.md; if the type is not registered, a general-purpose agent with that file as its instructions) to check the online sources for deltas, update the feature catalogs and index them into the shared memory store. It only reads remote sources; tell the user what changed.',
     );
   }
-  if (!process.env.ZEP_API_KEY) lines.push('Project memory: ZEP_API_KEY is not set in .env, so nothing is stored in Zep yet.');
+  if (process.env.WEAVIATE_URL) {
+    try {
+      lines.push(...(await briefLines({ current: session })));
+    } catch (e) {
+      lines.push(`Shared memory: not reached (${e.message})`);
+    }
+  }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }));
 }
 
-// ---------------------------------------------------------------- Zep
+// ---------------------------------------------------------------- the app a file belongs to
 
-async function zepClient() {
-  if (!process.env.ZEP_API_KEY) fail('ZEP_API_KEY is not set: add it to .env (Zep Cloud project key)');
-  const { ZepClient } = await import('@getzep/zep-cloud');
-  return new ZepClient({ apiKey: process.env.ZEP_API_KEY });
-}
-
-const zepState = () => ({ graphs: {}, docs: {}, users: {}, sessions: {}, ...readJson(ZEP_STATE, {}) });
-
-async function graphFor(client, st, key) {
-  if (st.graphs[key]) return st.graphs[key];
-  const name = `productvideo-${key}`;
-  for await (const g of await client.graph.list({ search: name })) {
-    if (g.name === name) return (st.graphs[key] = g.uuid);
-  }
-  const g = await client.graph.create({ name, description: key === 'project' ? 'ProductVideo rules and pipeline notes' : `ProductVideo: ${key} features, traces and videos` });
-  return (st.graphs[key] = g.uuid);
-}
-
-// the app a repo file belongs to: its features folder, or the app whose video page names it
-function graphKey(file) {
+// a file's app: its feature folder, else the app whose pages name it, else the project
+function appOfPath(file) {
   const r = rel(file);
   const own = /^memory\/features\/([^/]+)\//.exec(r);
   if (own) return own[1];
@@ -389,186 +387,6 @@ function graphKey(file) {
   return 'project';
 }
 
-function defaultFiles() {
-  const walk = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : [])
-    .flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-  const list = (d, re) => (fs.existsSync(path.join(ROOT, d)) ? fs.readdirSync(path.join(ROOT, d)).filter((f) => re.test(f)).map((f) => path.join(ROOT, d, f)) : []);
-  return [
-    ...walk(MEMORY).filter((f) => f.endsWith('.md') || f.endsWith('.state.json')),
-    ...apps().map((app) => appInfo(app).featuresPath).filter((f) => fs.existsSync(f)),
-    // flows: the plain-English intent of each video (the template is not one)
-    ...list('input', /^(?!_).*\.flow$/),
-    ...list('scenarios', /\.trace\.json$/),
-    ...list('videos', /\.json$/),
-  ];
-}
-
-function chunks(text) {
-  if (text.length <= EPISODE_CHARS) return [text];
-  const out = [];
-  let cur = '';
-  for (const part of text.split(/(?=^#{1,3} )/m)) {
-    if (cur && cur.length + part.length > EPISODE_CHARS) {
-      out.push(cur);
-      cur = '';
-    }
-    cur += part;
-    while (cur.length > EPISODE_CHARS) {
-      out.push(cur.slice(0, EPISODE_CHARS));
-      cur = cur.slice(EPISODE_CHARS);
-    }
-  }
-  if (cur) out.push(cur);
-  return out;
-}
-
-// the Zep documents one file becomes: a catalog is one per feature, anything else one per file
-function documentsOf(file) {
-  const r = rel(file);
-  const text = fs.readFileSync(file, 'utf8');
-  const catalog = apps().some((app) => path.resolve(appInfo(app).featuresPath) === path.resolve(file));
-  if (catalog) {
-    const cat = JSON.parse(text);
-    return cat.documents.map((d) => ({
-      key: `${r}#${d.id}`,
-      kind: 'feature',
-      episodes: [{ type: 'json', data: JSON.stringify({ product: cat.product, id: d.id, feature: d.feature, category: d.category, subcategory: d.subcategory, description: d.description, is_new: d.is_new, source: d.metadata?.source }) }],
-    }));
-  }
-  const kind = r.endsWith('.state.json') ? 'video state' : r.startsWith('memory/features/') ? 'video page' : r.startsWith('memory/') || r.startsWith('docs/') ? 'project notes' : r.startsWith('scenarios/') ? 'trace' : r.startsWith('input/') ? 'flow' : 'video manifest';
-  if (r.endsWith('.json')) {
-    const compact = JSON.stringify(JSON.parse(text));
-    const episodes = compact.length <= EPISODE_CHARS ? [{ type: 'json', data: compact }] : chunks(text).map((data) => ({ type: 'text', data }));
-    return [{ key: r, kind, episodes }];
-  }
-  return [{ key: r, kind, episodes: chunks(text).map((data) => ({ type: 'text', data })) }];
-}
-
-// Zep document ids may not contain / ? # or control characters; the repo path stays in the metadata
-const zepDocId = (key) => key.replace(/[/?#\x00-\x1f]/g, '_');
-
-async function zepPush(files) {
-  const client = await zepClient();
-  const st = zepState();
-  const todo = (files.length ? files.map((f) => path.resolve(f)) : defaultFiles()).filter((f) => fs.existsSync(f));
-  let pushed = 0;
-  let same = 0;
-  for (const f of todo) {
-    const key = graphKey(f);
-    const graph = await graphFor(client, st, key);
-    for (const doc of documentsOf(f)) {
-      const hash = crypto.createHash('sha256').update(JSON.stringify(doc.episodes)).digest('hex');
-      if (st.docs[doc.key]?.hash === hash) {
-        same++;
-        continue;
-      }
-      // a changed document replaces its old episodes
-      for (const ep of st.docs[doc.key]?.episodes ?? []) {
-        try {
-          await client.graph.episode.delete(st.docs[doc.key].graph, ep);
-        } catch {}
-      }
-      const uuids = [];
-      for (const [i, ep] of doc.episodes.entries()) {
-        const res = await client.graph.episode.add(graph, {
-          data: ep.data,
-          type: ep.type,
-          documentId: zepDocId(doc.key),
-          sourceDescription: `${doc.kind} ${doc.key}${doc.episodes.length > 1 ? ` (part ${i + 1}/${doc.episodes.length})` : ''}`,
-          metadata: { path: rel(f), kind: doc.kind, app: key },
-        });
-        if (res.episode?.uuid) uuids.push(res.episode.uuid);
-      }
-      st.docs[doc.key] = { hash, graph, episodes: uuids, pushedAt: new Date().toISOString() };
-      writeJson(ZEP_STATE, st);
-      pushed++;
-    }
-    console.log(`zep: ${rel(f)} -> productvideo-${key}`);
-  }
-  // a full push also drops documents whose file (or catalog feature) is gone
-  let removed = 0;
-  if (!files.length) {
-    const live = new Set(todo.flatMap((f) => documentsOf(f).map((d) => d.key)));
-    for (const [k, d] of Object.entries(st.docs)) {
-      if (live.has(k) || k.startsWith('video-publication-')) continue; // publication facts have no file
-      for (const ep of d.episodes ?? []) {
-        try {
-          await client.graph.episode.delete(d.graph, ep);
-        } catch {}
-      }
-      delete st.docs[k];
-      removed++;
-      console.log(`zep: removed ${k}`);
-    }
-  }
-  writeJson(ZEP_STATE, st);
-  console.log(`zep: ${pushed} document(s) pushed, ${same} unchanged${removed ? `, ${removed} removed` : ''}`);
-}
-
-// one Zep user per person, keyed by their id (an email, usually)
-async function zepUser(client, st, user) {
-  if (st.users[user.id]) return st.users[user.id];
-  for await (const u of await client.user.list()) {
-    if (u.userId === user.id) return (st.users[user.id] = u.uuid);
-  }
-  const u = await client.user.create({ userId: user.id, email: user.email, firstName: user.name, metadata: { repo: 'product-video' } });
-  return (st.users[user.id] = u.uuid);
-}
-
-// A Claude session's record: the transcript it writes, how far that has been
-// pushed to Zep, and its segments. Each segment is one Zep thread: the session
-// starts in one, and every new video (`session video <name>`) starts another,
-// so a video's work is a session of its own in Zep.
-function sessionRecord(st, session) {
-  const s = st.sessions[session];
-  if (s && !s.segments) {
-    // a record from before segments: its one thread is the first segment
-    s.segments = [{ thread: s.thread, video: null, fromLine: 0, summarizedLine: 0 }];
-    s.pushedLine ??= 0;
-  }
-  return s;
-}
-
-// the current Zep thread of a Claude session, opened under its user on first use
-async function sessionThread(session, user, how = 'startup', transcript = null) {
-  const client = await zepClient();
-  const st = zepState();
-  const meta = { claudeSessionId: session, user: user.id };
-  const s = sessionRecord(st, session);
-  if (s) {
-    if (transcript) s.transcript = transcript;
-    const current = s.segments.at(-1).thread;
-    if (how !== 'startup') {
-      await client.thread.addMessages(current, {
-        messages: [{ role: 'system', name: 'productvideo', content: `Session ${how} by ${user.name} (${user.id}).`, metadata: meta }],
-      });
-    }
-    writeJson(ZEP_STATE, st);
-    return current;
-  }
-  const thread = await client.thread.create({ userUuid: await zepUser(client, st, user) });
-  await client.thread.addMessages(thread.uuid, {
-    messages: [{ role: 'system', name: 'productvideo', content: `Claude Code session ${session} started by ${user.name} (${user.id}).`, metadata: meta }],
-  });
-  st.sessions[session] = {
-    thread: thread.uuid,
-    user: user.id,
-    startedAt: new Date().toISOString(),
-    transcript,
-    pushedLine: 0,
-    segments: [{ thread: thread.uuid, video: null, fromLine: 0, summarizedLine: 0 }],
-  };
-  writeJson(ZEP_STATE, st);
-  return thread.uuid;
-}
-
-// the session to act on: --session <id>, else the one started most recently on this machine
-function pickSession(st, o) {
-  if (o.session && o.session !== true) return o.session;
-  const latest = Object.entries(st.sessions).sort(([, a], [, b]) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''))[0];
-  if (!latest) fail('no Claude session recorded yet: pass --session <id> (the SessionStart context names it)');
-  return latest[0];
-}
 
 // ---- the transcript: what the person typed and what Claude answered, nothing else
 
@@ -577,8 +395,6 @@ const redact = (t) => t
   .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
   .replace(/\+\d{10,15}\b/g, '[phone]')
   .replace(/\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g, '[phone]');
-
-const MESSAGE_CHARS = 2400; // Zep messages are kept well under its content cap
 
 function readTranscript(file) {
   if (!file || !fs.existsSync(file)) return { lines: 0, turns: [], tools: [], prs: [] };
@@ -611,37 +427,8 @@ function readTranscript(file) {
   return { lines: raw.length, turns, tools, prs };
 }
 
-// the segment (Zep thread) a transcript line belongs to
-const segmentAt = (s, line) => [...s.segments].reverse().find((g) => g.fromLine <= line) ?? s.segments[0];
-
-// push the turns not yet in Zep, each into the thread of its segment
-async function flushTranscript(client, s, session, user) {
-  const t = readTranscript(s.transcript);
-  const fresh = t.turns.filter((x) => x.line >= (s.pushedLine ?? 0));
-  const byThread = new Map();
-  for (const x of fresh) {
-    const g = segmentAt(s, x.line);
-    const parts = [];
-    for (let at = 0; at < x.text.length; at += MESSAGE_CHARS) parts.push(redact(x.text.slice(at, at + MESSAGE_CHARS)));
-    for (const content of parts) {
-      if (!byThread.has(g.thread)) byThread.set(g.thread, []);
-      byThread.get(g.thread).push({
-        role: x.role,
-        name: x.role === 'user' ? user.name : 'claude',
-        content,
-        metadata: { claudeSessionId: session, user: user.id, video: g.video ?? undefined, at: x.at },
-      });
-    }
-  }
-  for (const [thread, messages] of byThread) {
-    for (let i = 0; i < messages.length; i += 30) await client.thread.addMessages(thread, { messages: messages.slice(i, i + 30) });
-  }
-  s.pushedLine = t.lines;
-  return { t, pushed: fresh.length };
-}
-
-// what a stretch of the transcript did, from the record itself (no model involved)
-function summarize(t, from, to, session, user, video) {
+// what a session did: what was asked, the files changed, commits, PRs, where it ended
+function summarize(t, from, to, session, video) {
   const inRange = (x) => x.line >= from && x.line < to;
   const turns = t.turns.filter(inRange);
   if (!turns.length) return null;
@@ -656,7 +443,7 @@ function summarize(t, from, to, session, user, video) {
   const prs = [...new Set(t.prs.filter(inRange).map((x) => x.url))];
   const lines = [
     `Session summary${video ? ` - video ${video}` : ''}`,
-    `Claude Code session ${session}, ${user.name} (${user.id}), ${turns[0].at ?? '?'} to ${turns.at(-1).at ?? '?'}.`,
+    `Claude Code session ${session}, ${turns[0].at ?? '?'} to ${turns.at(-1).at ?? '?'}.`,
     '',
     `Asked (${prompts.length}):`,
     ...prompts.slice(0, 40).map((x) => `- ${x.text.replace(/\s+/g, ' ').slice(0, 200)}`),
@@ -669,52 +456,30 @@ function summarize(t, from, to, session, user, video) {
   return redact(lines.join('\n'));
 }
 
-// summaries for every segment that has turns not summarized yet
-async function summarizeSegments(client, s, t, session, user) {
-  let n = 0;
-  for (const [i, g] of s.segments.entries()) {
-    const to = s.segments[i + 1]?.fromLine ?? t.lines;
-    const from = Math.max(g.fromLine, g.summarizedLine ?? 0);
-    if (from >= to) continue;
-    const text = summarize(t, g.fromLine, to, session, user, g.video);
-    if (!text || !t.turns.some((x) => x.line >= from && x.line < to)) continue;
-    const parts = [];
-    for (let at = 0; at < text.length; at += MESSAGE_CHARS) parts.push(text.slice(at, at + MESSAGE_CHARS));
-    await client.thread.addMessages(g.thread, {
-      messages: parts.map((content) => ({ role: 'system', name: 'productvideo', content, metadata: { claudeSessionId: session, user: user.id, video: g.video ?? undefined, kind: 'summary' } })),
-    });
-    g.summarizedLine = to;
-    n++;
-  }
-  return n;
-}
-
-// `session video <name>`: the work from here on is a new session in Zep, named for the video
+// `session video <name>`: from here on this session works on that video. The
+// store hears which video it is, and the video's brief is shown.
 async function sessionVideo(name, o) {
   if (!name) fail('session video needs the video name (the videos/<name>.json it builds)');
-  const client = await zepClient();
-  const st = zepState();
-  const session = pickSession(st, o);
-  const user = currentUser();
-  if (!sessionRecord(st, session)) await sessionThread(session, user, 'startup', o.transcript ?? null);
-  const fresh = zepState();
-  const s = sessionRecord(fresh, session);
-  if (o.transcript && o.transcript !== true) s.transcript = o.transcript;
-  // close out what came before: push it and summarize it in its own thread
-  const { t } = await flushTranscript(client, s, session, user);
-  await summarizeSegments(client, s, t, session, user);
-  const thread = await client.thread.create({ userUuid: await zepUser(client, fresh, user) });
-  await client.thread.addMessages(thread.uuid, {
-    messages: [{ role: 'system', name: 'productvideo', content: `Video ${name}: new session, started by ${user.name} (${user.id}) in Claude Code session ${session}.`, metadata: { claudeSessionId: session, user: user.id, video: name } }],
-  });
-  s.segments.push({ thread: thread.uuid, video: name, fromLine: t.lines, summarizedLine: t.lines });
-  s.thread = thread.uuid;
-  writeJson(ZEP_STATE, fresh);
-  console.log(`zep: video ${name} -> new thread ${thread.uuid} for ${user.id} (Claude session ${session})`);
+  const st = storeState();
+  const sid = o.session && o.session !== true ? o.session : null;
+  if (sid) {
+    st.sessions[sid] = { ...st.sessions[sid], videos: [...new Set([...(st.sessions[sid]?.videos ?? []), name])] };
+    writeJson(STORE_STATE, st);
+  }
+  if (process.env.WEAVIATE_URL) {
+    try {
+      for (const l of await briefLines({ video: name })) console.log(l);
+    } catch (e) {
+      console.log(`store: not reached (${e.message})`);
+    }
+  }
+  console.log(`memory: session ${sid ?? '(this one)'} now works on ${name}`);
 }
 
-// SessionEnd hook (or by hand): push the rest of the transcript and summarize each segment
+// SessionEnd hook (or by hand): record that the session ended and start its
+// extraction in the background
 async function sessionEnd(o) {
+  if (EXTRACTING()) return;
   let payload = {};
   if (!process.stdin.isTTY && !o.session) {
     try {
@@ -722,99 +487,48 @@ async function sessionEnd(o) {
     } catch {}
   }
   if (o['dry-run']) {
-    // what would be pushed, without Zep: the turns (masked) and the summary
+    // what the session left: its turns (masked) and the summary kept with its facts
     const t = readTranscript(o.transcript);
-    const user = currentUser();
     const masked = t.turns.filter((x) => redact(x.text) !== x.text).length;
     console.log(`${t.turns.length} turn(s) (${t.turns.filter((x) => x.role === 'user').length} typed), ${masked} with an email or phone masked, ${t.prs.length} PR link(s)\n`);
-    console.log(summarize(t, 0, t.lines, o.session ?? '?', user, null));
+    console.log(summarize(t, 0, t.lines, o.session ?? '?', null));
     return;
   }
-  await sessionPush(o, payload, { summaries: true });
+  const session = payload.session_id ?? (o.session && o.session !== true ? o.session : null);
+  if (!session) return;
+  const st = storeState();
+  st.sessions[session] = { ...st.sessions[session], transcript: payload.transcript_path ?? (o.transcript !== true ? o.transcript : undefined) ?? st.sessions[session]?.transcript, endedAt: new Date().toISOString() };
+  writeJson(STORE_STATE, st);
+  if (process.env.WEAVIATE_URL) startExtraction(session);
 }
 
-// Stop hook (after every Claude turn), or by hand: push the turns not in Zep yet,
-// so a session shows up while it runs. Quiet, and never fails the turn.
-async function sessionFlush(o) {
-  let payload = {};
-  if (!process.stdin.isTTY && !o.session) {
-    try {
-      payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
-    } catch {}
+// sessions from before the shared store, queued for extraction: every transcript
+// of this project Claude Code still keeps. The SessionStart catch-up then
+// extracts them, a few at a time.
+function backfill(o) {
+  const st = storeState();
+  const queued = [];
+  // the session running now is never queued: it is extracted when it ends
+  const current = o.session && o.session !== true ? o.session : null;
+  const consider = (session, transcript, endedAt) => {
+    if (session === current || st.sessions[session]?.extractedAt || st.sessions[session]?.endedAt) return;
+    queued.push(session);
+    if (!o['dry-run']) st.sessions[session] = { ...st.sessions[session], transcript, endedAt, backfill: true };
+  };
+  const projects = path.join(os.homedir(), '.claude', 'projects');
+  // Claude Code names a project's folder after its path; sessions start in the repo or its parent
+  const names = [ROOT, path.dirname(ROOT)].map((p) => p.replace(/[:\\/]/g, '-').toLowerCase());
+  const mine = fs.existsSync(projects) ? fs.readdirSync(projects).filter((d) => names.includes(d.toLowerCase())) : [];
+  for (const d of mine) {
+    for (const f of fs.readdirSync(path.join(projects, d)).filter((x) => x.endsWith('.jsonl'))) {
+      const session = f.slice(0, -6);
+      if (session !== current) consider(session, path.join(projects, d, f), fs.statSync(path.join(projects, d, f)).mtime.toISOString());
+    }
   }
-  try {
-    await sessionPush(o, payload, { summaries: false, quiet: !o.session });
-  } catch (e) {
-    if (o.session) throw e;
-  }
+  if (!o['dry-run']) writeJson(STORE_STATE, st);
+  console.log(`memory: ${o['dry-run'] ? 'would queue' : 'queued'} ${queued.length} earlier session(s) for extraction${queued.length && !o['dry-run'] ? ': the next session starts extract a few at a time (Claude Code usage, about one session\'s worth each)' : ''}`);
 }
 
-// one push at a time: a turn's flush and the session's end can overlap
-const SESSION_LOCK = path.join(MEMORY, '.zep-session.lock');
-function takeLock() {
-  try {
-    if (Date.now() - fs.statSync(SESSION_LOCK).mtimeMs < 120000) return false;
-  } catch {}
-  fs.writeFileSync(SESSION_LOCK, String(process.pid));
-  return true;
-}
-
-async function sessionPush(o, payload, { summaries, quiet = false }) {
-  if (!process.env.ZEP_API_KEY) return;
-  if (!takeLock()) return quiet || console.log('zep: another push is running; try again in a moment');
-  try {
-    const st = zepState();
-    const session = payload.session_id ?? pickSession(st, o);
-    const user = currentUser();
-    const transcript = payload.transcript_path ?? (o.transcript && o.transcript !== true ? o.transcript : null) ?? st.sessions[session]?.transcript ?? null;
-    if (!sessionRecord(st, session)) await sessionThread(session, user, 'startup', transcript);
-    const fresh = zepState();
-    const s = sessionRecord(fresh, session);
-    if (transcript) s.transcript = transcript;
-    if (!s.transcript) fail(`no transcript known for session ${session}: pass --transcript <path to its .jsonl>`);
-    const client = await zepClient();
-    const { t, pushed } = await flushTranscript(client, s, session, user);
-    const n = summaries ? await summarizeSegments(client, s, t, session, user) : 0;
-    if (summaries) s.endedAt = new Date().toISOString();
-    writeJson(ZEP_STATE, fresh);
-    if (!quiet) console.log(`zep: session ${session} - ${pushed} turn(s) pushed${summaries ? `, ${n} summary(ies)` : ''} across ${s.segments.length} thread(s)${payload.reason ? ` (${payload.reason})` : ''}`);
-  } finally {
-    fs.rmSync(SESSION_LOCK, { force: true });
-  }
-}
-
-async function zepSession(o) {
-  if (!o.title || !o.file) fail('zep session needs --title and --file (a path, or - for stdin); --session <id> adds to that session');
-  const text = o.file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(o.file, 'utf8');
-  const user = currentUser();
-  const client = await zepClient();
-  let thread;
-  if (o.session && o.session !== true) thread = await sessionThread(o.session, user, 'continued');
-  else {
-    const st = zepState();
-    thread = (await client.thread.create({ userUuid: await zepUser(client, st, user) })).uuid;
-    writeJson(ZEP_STATE, st);
-  }
-  const meta = { user: user.id, ...(o.session && o.session !== true ? { claudeSessionId: o.session } : {}) };
-  const messages = chunks(text).map((content, i) => ({ role: 'assistant', name: 'claude', content: i ? content : `${o.title}\n\n${content}`, metadata: meta }));
-  await client.thread.addMessages(thread, { messages });
-  console.log(`zep: "${o.title}" -> thread ${thread} for ${user.id} (${messages.length} message(s))`);
-}
-
-async function zepSearch(query, o) {
-  if (!query) fail('zep search needs a query');
-  const client = await zepClient();
-  const st = zepState();
-  for (const key of o.app ? [o.app] : [...apps(), 'project']) {
-    const graph = await graphFor(client, st, key);
-    const page = await client.graph.searchEdges(graph, { query, pageSize: 8 });
-    const facts = page.data ?? [];
-    if (!facts.length) continue;
-    console.log(`# ${key}`);
-    for (const e of facts) console.log(`- ${e.fact}`);
-  }
-  writeJson(ZEP_STATE, st);
-}
 
 // ---------------------------------------------------------------- video state
 //
@@ -823,7 +537,7 @@ async function zepSearch(query, o) {
 // every build (built, failed the quality gate, or failed outright) and the
 // visual review is recorded with `video review`. The status is derived from
 // the record, the page's "Video status" section is generated from it, and each
-// change goes to the video's Zep thread.
+// change is mirrored to the shared store (video sync).
 
 // the app and page of a video: the page that names its manifest
 export function videoHome(name) {
@@ -1014,52 +728,427 @@ async function videoSync(name) {
   const home = videoHome(name) ?? fail(`no video page names videos/${name}.json`);
   const v = readJson(home.state, null);
   if (!v) return console.log(`${name}: no state yet`);
-  if (!process.env.ZEP_API_KEY) return console.log('zep: ZEP_API_KEY not set, state kept locally');
-  await zepPush([home.state, home.page]);
-  const client = await zepClient();
-  const st = zepState();
-  const threads = Object.entries(st.sessions).flatMap(([session, s]) => (sessionRecord(st, session).segments ?? [])
-    .filter((g) => g.video === name).map((g) => ({ session, thread: g.thread })));
-  const last = v.history.at(-1);
-  const status = `Video state - ${name}: ${v.status} (${last?.event ?? ''})\n\n` +
-    renderStatus(name, v).split('\n').filter((l) => !l.startsWith('<!--')).join('\n');
-  const parts = [];
-  for (let at = 0; at < status.length; at += MESSAGE_CHARS) parts.push(redact(status.slice(at, at + MESSAGE_CHARS)));
-  for (const { session, thread } of threads.slice(-1)) {
-    await client.thread.addMessages(thread, {
-      messages: parts.map((content) => ({ role: 'system', name: 'productvideo', content, metadata: { claudeSessionId: session, video: name, kind: 'video-state', status: v.status } })),
-    });
+  if (!process.env.WEAVIATE_URL) return console.log('store: WEAVIATE_URL not set, state kept locally');
+  await mirrorVideo(name, v, home);
+}
+
+// ---------------------------------------------------------------- the store
+
+async function needStore() {
+  const store = await openStore().catch((e) => fail(e.message));
+  if (!store) fail('WEAVIATE_URL is not set: add the cluster URL and WEAVIATE_API_KEY to .env');
+  await store.ensure();
+  return store;
+}
+
+// the app a file belongs to: its video's app, else where the file sits
+const appOfFile = (rel, video) => (video && videoHome(video)?.app) || appOfPath(path.join(ROOT, rel));
+const titleOfVideo = (name) => readJson(path.join(ROOT, 'videos', `${name}.json`), {})?.title;
+
+async function storeIndex(o) {
+  const store = await needStore();
+  try {
+    const r = await indexRepo(store, ROOT, { dryRun: Boolean(o['dry-run']), appOf: appOfFile, titleOf: titleOfVideo });
+    const verb = o['dry-run'] ? 'would write' : 'wrote';
+    console.log(`store: files ${verb} ${r.files.changed}, unchanged ${r.files.unchanged}, removed ${r.files.removed}; ` +
+      `video records ${verb} ${r.videos.changed}, unchanged ${r.videos.unchanged}; ` +
+      `search chunks ${verb} ${r.chunks.changed}, unchanged ${r.chunks.unchanged}, removed ${r.chunks.removed} (${store.describe})`);
+    if (o['dry-run']) for (const k of [...r.files.changedKeys, ...r.videos.changedKeys, ...r.chunks.changedKeys].slice(0, 40)) console.log(`  ${k}`);
+  } finally {
+    await store.close();
   }
-  // a publication is also stated as plain facts in the app graph, so it is a
-  // relationship in the knowledge graph (video, ticket, destination, link), not
-  // only a field inside the state document
-  if (v.published) {
-    const p = v.published;
-    const manifest = readJson(path.join(ROOT, 'videos', `${name}.json`), {});
-    const facts = [
-      `The ${manifest.title ?? name} video (${name}) was published on ${p.at.slice(0, 10)}.`,
-      manifest.description ? `The ${name} video shows: ${manifest.description}.` : '',
-      p.ticket ? `The ${name} video is the product video for Jira ticket ${p.ticket}.` : '',
-      p.fileId ? `The published ${name} video is in Google Drive at https://drive.google.com/file/d/${p.fileId}/view.` : '',
-      v.youtube ? `The ${name} video is on YouTube at ${v.youtube.url}.` : '',
-      ...(p.jira ?? []).map((j) => `The ${name} video link was posted on Jira ticket ${j.ticket} on ${j.at.slice(0, 10)}.`),
-      `The ${name} video's status is ${v.status}.`,
-    ].filter(Boolean).join(' ');
-    const key = `video-publication-${name}`;
-    const hash = crypto.createHash('sha256').update(facts).digest('hex');
-    if (st.docs[key]?.hash !== hash) {
-      for (const ep of st.docs[key]?.episodes ?? []) {
-        try {
-          await client.graph.episode.delete(st.docs[key].graph, ep);
-        } catch {}
-      }
-      const graph = await graphFor(client, st, home.app);
-      const res = await client.graph.episode.add(graph, { data: facts, type: 'text', documentId: key, sourceDescription: `video publication ${name}`, metadata: { video: name, kind: 'video publication', app: home.app } });
-      st.docs[key] = { hash, graph, episodes: res.episode?.uuid ? [res.episode.uuid] : [], pushedAt: new Date().toISOString() };
+}
+
+async function storeStatus(o) {
+  const store = await needStore();
+  try {
+    const counts = {};
+    for (const type of Object.keys(TYPES)) counts[type] = await store.count({ type });
+    if (o.json) return console.log(JSON.stringify({ store: store.describe, counts }, null, 2));
+    console.log(`store: ${store.describe}`);
+    for (const [type, n] of Object.entries(counts)) if (n) console.log(`  ${type.padEnd(12)} ${n}`);
+    if (!Object.values(counts).some(Boolean)) console.log('  empty: run node memory.mjs index');
+  } finally {
+    await store.close();
+  }
+}
+
+// search the store's words: hybrid (keywords and meaning) on Weaviate, keywords
+// alone on the file stand-in; --app, --video and --type narrow it first
+async function recall(query, o) {
+  if (!query.trim()) fail('usage: node memory.mjs recall "<question>" [--app <app>] [--video <name>] [--type chunk,fact,...] [--limit n] [--json]');
+  const types = o.type ? String(o.type).split(',').map((t) => t.trim()) : SEARCHABLE;
+  for (const t of types) if (!SEARCHABLE.includes(t)) fail(`--type ${t}: searchable types are ${SEARCHABLE.join(', ')}`);
+  const store = await needStore();
+  try {
+    const hits = await store.search(query, { where: { app: o.app, video: o.video }, types, limit: Number(o.limit) || 8 });
+    if (o.json) return console.log(JSON.stringify(hits.map(({ type, key, path: p, title, text, app, video, score }) => ({ type, key, path: p, title, app, video, score, text })), null, 2));
+    if (!hits.length) return console.log('recall: nothing found (is the store indexed? node memory.mjs index)');
+    for (const [i, h] of hits.entries()) {
+      // what it is and where it belongs: a lesson's or fact's kind and status, a chunk's file
+      const where = [h.path, h.type !== 'chunk' && h.kind, h.type !== 'chunk' && h.status, h.video && `video ${h.video}`, `key ${String(h.key).slice(0, 10)}`].filter(Boolean).join(', ');
+      // a chunk's text starts with its title (already shown above it); other text keeps it
+      const raw = String(h.text ?? '');
+      const body = (h.title && raw.startsWith(h.title) ? raw.slice(h.title.length) : raw).replace(/\s+/g, ' ').trim();
+      // records without a title (lessons, facts, improvements) are named by their first words
+      const name = h.title ?? titleOf(raw).replace(/\s+/g, ' ').slice(0, 90);
+      console.log(`${i + 1}. [${h.type}] ${name}  (${where}; score ${Number(h.score).toFixed(2)})`);
+      console.log(`   ${body.length > 240 ? `${body.slice(0, 237)}...` : body}`);
     }
+  } finally {
+    await store.close();
   }
-  writeJson(ZEP_STATE, st);
-  console.log(`zep: ${name} state "${v.status}" pushed${threads.length ? ' and posted to its video thread' : ''}${v.published ? ', publication stated in the app graph' : ''}`);
+}
+
+// one video's state -> the store (video sync); quiet when no store is configured
+async function mirrorVideo(name, v, home) {
+  const store = await openStore().catch((e) => {
+    console.log(`store: ${e.message}`);
+    return null;
+  });
+  if (!store) return;
+  try {
+    await store.ensure();
+    const priv = spawnSync('git', ['check-ignore', '-q', `videos/${name}.json`], { cwd: ROOT }).status === 0;
+    const state = { ...v, app: v.app ?? home.app };
+    const r = await syncRecords(store, [...videoRecords(state, { title: titleOfVideo(name), isPrivate: priv }), ...evidenceFromState(state)]);
+    console.log(`store: ${name} state "${v.status}" mirrored (${r.changed} record(s) written)`);
+  } catch (e) {
+    console.log(`store: ${name} not mirrored: ${e.message}`);
+  } finally {
+    await store.close();
+  }
+}
+
+// a build's run journal -> the store (build.mjs, after each step); quiet when
+// no store is configured or the video has no journal yet
+async function runSync(name, o = {}) {
+  if (!name) fail('usage: node memory.mjs run sync <video> [--journal <run.json>]');
+  const j = readJson(o.journal ? path.resolve(o.journal) : path.join(DEFAULT_OUT, name, 'run.json'), null);
+  if (!j || !process.env.WEAVIATE_URL) return;
+  const store = await openStore().catch((e) => {
+    console.log(`store: ${e.message}`);
+    return null;
+  });
+  if (!store) return;
+  try {
+    await store.ensure();
+    const priv = spawnSync('git', ['check-ignore', '-q', `videos/${name}.json`], { cwd: ROOT }).status === 0;
+    const app = videoHome(name)?.app ?? 'project';
+    await syncRecords(store, [...runRecords(j, { app, isPrivate: priv, root: ROOT }), ...evidenceFromJournal(j, { app })]);
+  } catch (e) {
+    console.log(`store: run of ${name} not mirrored: ${e.message}`);
+  } finally {
+    await store.close();
+  }
+}
+
+// ---------------------------------------------------------------- extraction and the brief
+
+const storeState = () => ({ sessions: {}, ...readJson(STORE_STATE, {}) });
+
+// start an extraction in the background: it outlives the hook that starts it
+// one background process for one or more sessions, extracted one after another:
+// concurrent writers would race on this machine's state file (and on the file
+// stand-in), and one claude -p at a time is enough
+function startExtraction(sessions) {
+  const list = [].concat(sessions);
+  const log = fs.openSync(EXTRACT_LOG, 'a');
+  const child = spawn(process.execPath, [path.join(HERE, 'memory.mjs'), 'extract', '--sessions', list.join(',')], {
+    cwd: HERE, detached: true, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, MEMORY_EXTRACTING: '1' },
+  });
+  child.unref();
+  const st = storeState();
+  for (const id of list) st.sessions[id] = { ...st.sessions[id], attemptedAt: new Date().toISOString() };
+  writeJson(STORE_STATE, st);
+}
+
+async function extract(o) {
+  if (o.sessions && o.sessions !== true) {
+    for (const id of String(o.sessions).split(',').filter(Boolean)) {
+      try {
+        await extractOne(id, { ...o, sessions: undefined });
+      } catch (e) {
+        console.log(`extract: session ${id}: ${e.message}`);
+      }
+    }
+    return;
+  }
+  return extractOne(o.session && o.session !== true ? o.session : fail('extract needs --session <id> (or --sessions <id,id>)'), o);
+}
+
+async function extractOne(session, o) {
+  const st = storeState();
+  const rec = st.sessions[session] ?? {};
+  const transcript = (o.transcript && o.transcript !== true ? o.transcript : null) ?? rec.transcript ?? findTranscript(session);
+  if (!transcript || !fs.existsSync(transcript)) {
+    // one of several in a background run: report it and go on to the next
+    if (o.session || o.transcript) fail(`no transcript for session ${session}: pass --transcript <path to its .jsonl>`);
+    throw new Error('no transcript found');
+  }
+  const t = readTranscript(transcript);
+  const at = new Date().toISOString();
+  const store = process.env.WEAVIATE_URL ? await needStore() : null;
+  try {
+    const known = store
+      ? (await store.list({ type: 'fact', status: 'current' })).filter((f) => f.kind !== 'handoff').sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')).slice(0, 150)
+      : [];
+    const videos = fs.existsSync(path.join(ROOT, 'videos')) ? fs.readdirSync(path.join(ROOT, 'videos')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
+    // the lessons in force, so the session can say which held or broke, and what went wrong lately
+    // only a lesson that was already published when the session began can be put
+    // to the test by it: a session from before (a backfill, an archived one) is
+    // where lessons came from, and judging them by it would count their origin as
+    // breaking them
+    const began = t.turns[0]?.at ?? null;
+    const publishedAt = (l) => dataOf(l).approvedAt ?? dataOf(l).revisedAt ?? l.at;
+    const testable = (l) => ['published', 'promoted'].includes(l.status) && !rec.backfill && began && String(publishedAt(l) ?? '') <= String(began);
+    const inForce = store ? (await store.list({ type: 'lesson' })).filter(testable).map((l) => ({ key: l.key, title: titleOf(l.text) })) : [];
+    const recent = store ? (await store.list({ type: 'evidence' })).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')).slice(0, 10) : [];
+    const prompt = buildPrompt({ turns: t.turns, known, videos, lessons: inForce, evidence: recent });
+    const mode = o.via ?? extractionMode(process.env);
+    if (o['dry-run']) {
+      console.log(`extract: session ${session}: ${t.turns.length} turn(s), ${known.length} known fact(s), prompt ${prompt.length} characters; would use ${mode ?? 'nothing (no claude command and no ANTHROPIC_API_KEY)'}`);
+      if (o['print-prompt']) console.log(`\n${prompt}`);
+      return;
+    }
+    if (!store) fail('WEAVIATE_URL is not set: add the cluster URL and WEAVIATE_API_KEY to .env');
+    if (!t.turns.length) {
+      st.sessions[session] = { ...rec, transcript, extractedAt: at, kept: 0 };
+      writeJson(STORE_STATE, st);
+      return console.log(`extract: session ${session} has no turns to read`);
+    }
+    if (!mode) return console.log(`extract: session ${session} waits: no claude command and no ANTHROPIC_API_KEY here (MEMORY_EXTRACT_VIA)`);
+    console.log(`extract: session ${session}: ${t.turns.length} turn(s) to Claude via ${mode}`);
+    const result = mode === 'api' ? await viaApi(prompt) : viaClaudeCode(prompt);
+    const { records, superseded, outcomes } = extractionRecords(result, { session, at, via: mode, appOf: (v) => videoHome(v)?.app ?? 'project' });
+    const handoff = records.find((r) => r.kind === 'handoff');
+    // what was asked, changed and committed, and where it ended: searchable with the facts
+    const summary = summarize(t, 0, t.lines, session, handoff?.video ?? null);
+    if (summary) records.push({ type: 'fact', key: `summary:${session}`, private: true, app: 'project', video: handoff?.video, kind: 'summary', status: 'current', at, text: summary.slice(0, 4000), data: { session, via: mode } });
+    records.push({ type: 'session', key: session, private: true, app: 'project', video: handoff?.video, status: 'extracted', at: rec.endedAt ?? at, data: { turns: t.turns.length, extractedAt: at, via: mode, videos: rec.videos } });
+    await store.put(records);
+    for (const key of superseded) {
+      const old = await store.get('fact', key);
+      if (old && old.status === 'current') await store.put([{ ...old, status: 'superseded' }]);
+    }
+    // each lesson this session put to the test: held or broken (a broken one is evidence too)
+    let held = 0;
+    let broke = 0;
+    for (const oc of outcomes) {
+      const l = await store.get('lesson', oc.lesson);
+      if (!l || !testable(l)) continue;
+      await store.put([applyOutcome(l, oc.outcome, { session, at })]);
+      if (oc.outcome === 'held') held++;
+      else {
+        broke++;
+        await store.put([{ type: 'evidence', key: `${session}:${oc.lesson}`, app: 'project', private: true, status: 'open', kind: 'lesson-broken', at, text: `A published lesson broke: ${titleOf(l.text)} ${oc.evidence}`.trim() }]);
+      }
+    }
+    st.sessions[session] = { ...rec, transcript, extractedAt: at, kept: records.length - 1 };
+    writeJson(STORE_STATE, st);
+    const n = (type) => records.filter((r) => r.type === type).length;
+    console.log(`extract: session ${session}: ${n('fact') - (handoff ? 1 : 0) - (summary ? 1 : 0)} fact(s)${handoff ? ', a handoff' : ''}${summary ? ', a summary' : ''}, ${n('lesson')} proposed lesson(s), ${n('improvement')} proposed improvement(s)${superseded.length ? `; ${superseded.length} older fact(s) superseded` : ''}${held || broke ? `; lessons held ${held}, broken ${broke}` : ''}`);
+  } finally {
+    await store?.close();
+  }
+}
+
+// the brief: what is open, the last handoff, and for a video its facts; at
+// session start it also restarts extractions that never finished
+async function briefLines({ video, current } = {}) {
+  const store = await openStore();
+  if (!store) return [];
+  try {
+    await store.ensure();
+    const desc = (a, b) => (b.at ?? '').localeCompare(a.at ?? '');
+    const lines = ['Shared memory (memory.mjs recall "<question>" searches it):'];
+    if (video) {
+      const v = await store.get('video', video);
+      lines.push(v ? `- ${video}: ${v.status}${v.at ? ` (updated ${v.at.slice(0, 10)})` : ''}` : `- ${video}: no state recorded yet`);
+    } else {
+      // finished: published, done, or accepted by the user as it stands
+      const open = (await store.list({ type: 'video' })).filter((v) => !['published', 'done', 'accepted'].includes(v.status)).sort(desc).slice(0, 6);
+      if (open.length) lines.push(`- Open videos: ${open.map((v) => `${v.key} (${v.status})`).join(', ')}`);
+    }
+    const handoffs = (await store.list({ type: 'fact', kind: 'handoff' })).filter((h) => !video || h.video === video).sort(desc).slice(0, video ? 1 : 2);
+    for (const h of handoffs) lines.push(`- Last handoff: ${h.text.replace(/\n/g, ' | ')}`);
+    if (video) {
+      const facts = (await store.list({ type: 'fact', video, status: 'current' })).filter((f) => f.kind !== 'handoff').sort(desc).slice(0, 8);
+      for (const f of facts) lines.push(`- ${f.kind}: ${f.text}`);
+    }
+    const lessons = await store.count({ type: 'lesson', status: 'proposed' });
+    const fixes = await store.count({ type: 'improvement', status: 'proposed' });
+    if (lessons || fixes) lines.push(`- Awaiting review: ${lessons} proposed lesson(s), ${fixes} proposed improvement(s) (memory.mjs lessons list, improvements list)`);
+    const live = await store.list({ type: 'lesson', status: 'published' });
+    const revise = live.filter((l) => nextFor(l) === 'revise').length;
+    const promote = live.filter((l) => nextFor(l) === 'promote').length;
+    if (revise || promote) lines.push(`- Lessons: ${revise} need revising, ${promote} ready to become rules (memory.mjs lessons list)`);
+    if (current !== undefined && !EXTRACTING()) {
+      // sessions that ended here but were never extracted (laptop closed, offline): try again, at most hourly
+      const st = storeState();
+      const missed = Object.entries(st.sessions).filter(([id, r]) => id !== current && r.endedAt && !r.extractedAt && (!r.attemptedAt || Date.now() - Date.parse(r.attemptedAt) > 3.6e6)).map(([id]) => id).slice(0, 3);
+      if (missed.length) startExtraction(missed);
+      if (missed.length) lines.push(`- Extracting ${missed.length} earlier session(s) in the background`);
+    }
+    return lines.length > 1 ? lines : [];
+  } finally {
+    await store.close();
+  }
+}
+
+async function brief(o) {
+  if (!process.env.WEAVIATE_URL) fail('WEAVIATE_URL is not set: add the cluster URL and WEAVIATE_API_KEY to .env');
+  const lines = await briefLines({ video: o.video && o.video !== true ? o.video : undefined });
+  console.log(lines.length ? lines.join('\n') : 'Shared memory: nothing recorded yet');
+}
+
+// ---------------------------------------------------------------- lessons and improvements
+
+// (MEMORY_LESSONS_FILE moves it, for the tests)
+const LESSONS_FILE = process.env.MEMORY_LESSONS_FILE ? path.resolve(process.env.MEMORY_LESSONS_FILE) : path.join(MEMORY, 'pipeline-lessons.md');
+const short = (k) => String(k).slice(0, 10);
+
+// one record by the start of its key
+async function findByKey(store, type, prefix) {
+  if (!prefix || prefix === true) fail(`which ${type}? give its key (or its first characters)`);
+  const hits = (await store.list({ type })).filter((r) => r.key.startsWith(prefix));
+  if (!hits.length) fail(`no ${type} whose key starts with ${prefix}`);
+  if (hits.length > 1) fail(`${hits.length} ${type}s start with ${prefix}: give more of the key`);
+  return hits[0];
+}
+
+// the file's section a lesson's stage belongs to, else Other
+function sectionFor(stage) {
+  const headings = fs.existsSync(LESSONS_FILE) ? parseLessonsFile(fs.readFileSync(LESSONS_FILE, 'utf8')).sections.map((s) => s.heading) : [];
+  const s = String(stage ?? '').toLowerCase();
+  return headings.find((h) => h.toLowerCase() === s) ?? headings.find((h) => s && (h.toLowerCase().includes(s) || s.includes(h.toLowerCase()))) ?? 'Other';
+}
+
+function printProposal(r) {
+  const d = dataOf(r);
+  const next = r.type === 'lesson' ? nextFor(r) : null;
+  const counts = r.type === 'lesson' && ['published', 'promoted'].includes(r.status) ? `; held ${d.held ?? 0}, broken ${d.broken ?? 0}` : '';
+  console.log(`${short(r.key)}  [${r.status}${next ? `, ${next === 'promote' ? 'ready to become a rule' : 'needs revising'}` : ''}] ${r.kind ? `${d.section ?? r.kind}: ` : ''}${titleOf(r.text)}${counts}${r.private === false ? '' : '  (private)'}`);
+  if (r.status === 'proposed') {
+    console.log(`    ${String(r.text).replace(/\s+/g, ' ')}`);
+    if (d.evidence) console.log(`    evidence: ${d.evidence}`);
+  }
+}
+
+async function lessonsCmd(sub, o) {
+  if (sub === 'publish') return lessonsPublish(o);
+  const store = await needStore();
+  const at = new Date().toISOString();
+  try {
+    if (sub === 'list') {
+      const want = o.status && o.status !== true ? o.status : null;
+      const all = (await store.list({ type: 'lesson' })).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+      const shown = want === 'all' ? all : want ? all.filter((r) => r.status === want) : all.filter((r) => r.status === 'proposed' || nextFor(r));
+      if (o.json) return console.log(JSON.stringify(shown.map((r) => ({ ...r, data: dataOf(r), next: nextFor(r) })), null, 2));
+      if (!shown.length) return console.log(want ? `no ${want} lessons` : 'no lessons await a decision');
+      for (const r of shown) printProposal(r);
+      return;
+    }
+    const r = await findByKey(store, 'lesson', o._[1]);
+    const d = dataOf(r);
+    if (sub === 'approve') {
+      if (r.status !== 'proposed') fail(`${short(r.key)} is ${r.status}, not proposed`);
+      const text = o.text && o.text !== true ? o.text : r.text;
+      await store.put([{ ...r, text, status: 'published', private: !o.public, at, data: { ...d, section: o.section && o.section !== true ? o.section : sectionFor(r.kind), held: 0, broken: 0, approvedAt: at } }]);
+      console.log(`lessons: ${short(r.key)} published${o.public ? ', public (lessons publish writes it to memory/pipeline-lessons.md)' : ', private (in the store only; --public to put it in the repo file)'}`);
+    } else if (sub === 'reject') {
+      await store.put([{ ...r, status: 'rejected', data: { ...d, reason: o.reason && o.reason !== true ? o.reason : undefined, decidedAt: at } }]);
+      console.log(`lessons: ${short(r.key)} rejected`);
+    } else if (sub === 'revise') {
+      if (!o.text || o.text === true) fail('revise needs --text "<the lesson as it should read>"');
+      const key = d.source ? fileLessonKey(d.section ?? r.kind, o.text) : crypto.createHash('sha256').update(o.text).digest('hex').slice(0, 16);
+      // same title in the file: the same lesson, reworded; otherwise a new one replaces it
+      await store.put(key === r.key
+        ? [{ ...r, text: o.text, status: 'published', at, data: { ...d, held: 0, broken: 0, revisedAt: at } }]
+        : [
+          { ...r, key, text: o.text, status: 'published', at, data: { ...d, held: 0, broken: 0, supersedes: r.key, revisedAt: at } },
+          { ...r, status: 'revised', data: { ...d, revisedBy: key, revisedAt: at } },
+        ]);
+      console.log(`lessons: ${short(r.key)} revised as ${short(key)} (its counts start again)`);
+    } else if (sub === 'retire') {
+      await store.put([{ ...r, status: 'retired', data: { ...d, reason: o.reason && o.reason !== true ? o.reason : undefined, retiredAt: at } }]);
+      console.log(`lessons: ${short(r.key)} retired (lessons publish removes it from the file)`);
+    } else if (sub === 'promote') {
+      if (r.status !== 'published') fail(`${short(r.key)} is ${r.status}: only a published lesson becomes a rule`);
+      await store.put([{ ...r, status: 'promoted', data: { ...d, promotedAt: at } }]);
+      console.log(`lessons: ${short(r.key)} promoted. Add it to memory/rules.md as a standing rule, with its reason:`);
+      console.log(`\n### ${titleOf(r.text)}\n${String(r.text).replace(/^\*\*.+?\*\*\s*/, '')}\n*Why:* held ${d.held ?? 0} time(s) and never broke (${at.slice(0, 10)}).`);
+    } else fail('usage: node memory.mjs lessons list|approve|reject|revise|retire|promote|publish');
+  } finally {
+    await store.close();
+  }
+}
+
+// the file again from the store: hand-made bullets are imported first
+async function lessonsPublish(o) {
+  const store = await needStore();
+  const at = new Date().toISOString();
+  try {
+    const md = fs.readFileSync(LESSONS_FILE, 'utf8');
+    const stored = new Map((await store.list({ type: 'lesson' })).map((r) => [r.key, r]));
+    // a lesson approved from a session has its own key; in the file it is known
+    // by its section and title, so match a bullet either way
+    const byFileKey = new Map([...stored.values()].map((r) => [fileLessonKey(dataOf(r).section ?? r.kind, r.text), r]));
+    const imported = [];
+    const edited = [];
+    for (const l of lessonsFromFile(md, { at })) {
+      const s = stored.get(l.key) ?? byFileKey.get(l.key);
+      if (!s) imported.push(l);
+      else if (s.status === 'published' && s.text !== l.text) edited.push({ ...s, text: l.text, at });
+    }
+    const after = new Map(stored);
+    for (const r of [...imported, ...edited]) after.set(r.key, r);
+    const keep = [...after.values()].filter((r) => ['published', 'promoted'].includes(r.status) && r.private === false)
+      .map((r) => ({ ...r, section: dataOf(r).section ?? r.kind, order: dataOf(r).order }));
+    const next = renderLessonsFile(parseLessonsFile(md), keep);
+    const before = new Set(lessonsFromFile(md, { at }).map((l) => l.key));
+    const added = keep.filter((r) => !before.has(fileLessonKey(r.section, r.text))).length;
+    const removed = [...before].filter((k) => !keep.some((r) => fileLessonKey(r.section, r.text) === k)).length;
+    const verb = o['dry-run'] ? 'would' : 'did';
+    if (!o['dry-run']) {
+      await store.put([...imported, ...edited]);
+      if (next !== md.replace(/\r\n/g, '\n')) fs.writeFileSync(LESSONS_FILE, md.includes('\r\n') ? next.replace(/\n/g, '\r\n') : next);
+    }
+    console.log(`lessons: ${verb} import ${imported.length} bullet(s) and ${edited.length} hand edit(s) from the file; the file ${verb} get ${added} new and lose ${removed} lesson(s) (${keep.length} published)`);
+    if (!o['dry-run'] && next !== md.replace(/\r\n/g, '\n')) console.log('lessons: memory/pipeline-lessons.md written: review it, then the usual branch and PR (privacy scan first)');
+  } finally {
+    await store.close();
+  }
+}
+
+async function improvementsCmd(sub, o) {
+  const store = await needStore();
+  const at = new Date().toISOString();
+  try {
+    if (sub === 'list') {
+      const want = o.status && o.status !== true ? o.status : null;
+      const all = (await store.list({ type: 'improvement' })).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+      const shown = want === 'all' ? all : all.filter((r) => r.status === (want ?? 'proposed') || (!want && r.status === 'approved'));
+      if (o.json) return console.log(JSON.stringify(shown.map((r) => ({ ...r, data: dataOf(r) })), null, 2));
+      if (!shown.length) return console.log('no improvements await a decision or a change');
+      for (const r of shown) {
+        const d = dataOf(r);
+        console.log(`${short(r.key)}  [${r.status}] ${r.kind ? `${r.kind}: ` : ''}${String(r.text).replace(/\s+/g, ' ')}`);
+        if (d.evidence) console.log(`    evidence: ${d.evidence}`);
+        if (d.pr) console.log(`    change: ${d.pr}`);
+      }
+      return;
+    }
+    const r = await findByKey(store, 'improvement', o._[1]);
+    const d = dataOf(r);
+    const status = { approve: 'approved', reject: 'rejected', done: 'done' }[sub];
+    if (!status) fail('usage: node memory.mjs improvements list|approve|reject|done <key> [--pr <url>] [--reason <r>]');
+    if (sub === 'done' && r.status !== 'approved') fail(`${short(r.key)} is ${r.status}: approve it before marking it done`);
+    await store.put([{ ...r, status, data: { ...d, [`${status}At`]: at, pr: o.pr && o.pr !== true ? o.pr : d.pr, reason: o.reason && o.reason !== true ? o.reason : d.reason } }]);
+    console.log(`improvements: ${short(r.key)} ${status}${sub === 'approve' ? ' (make the change on its own branch and PR, then: improvements done <key> --pr <url>)' : ''}`);
+  } finally {
+    await store.close();
+  }
 }
 
 // ---------------------------------------------------------------- CLI
@@ -1081,26 +1170,31 @@ function opts(args) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  loadTarget(undefined); // .env: FEATURE_SOURCE, ZEP_API_KEY
+  loadTarget(undefined); // .env: FEATURE_SOURCE, WEAVIATE_URL
   const [cmd, ...rest] = process.argv.slice(2);
   const o = opts(rest);
   if (cmd === 'status') status(o.json);
   else if (cmd === 'hook') await hook();
   else if (cmd === 'session' && o._[0] === 'video') await sessionVideo(o._[1], o);
   else if (cmd === 'session' && o._[0] === 'end') await sessionEnd(o);
-  else if (cmd === 'session' && o._[0] === 'flush') await sessionFlush(o);
   else if (cmd === 'video' && o._[0] === 'state') videoState(o._[1], o);
   else if (cmd === 'video' && o._[0] === 'review') videoReview(o._[1], o._[2], o);
   else if (cmd === 'video' && o._[0] === 'accept') videoAccept(o._[1], o);
   else if (cmd === 'video' && o._[0] === 'sync') await videoSync(o._[1]);
+  else if (cmd === 'index') await storeIndex(o);
+  else if (cmd === 'store' && o._[0] === 'status') await storeStatus(o);
+  else if (cmd === 'run' && o._[0] === 'sync') await runSync(o._[1], o);
+  else if (cmd === 'recall') await recall(o._.join(' '), o);
+  else if (cmd === 'extract') await extract(o);
+  else if (cmd === 'brief') await brief(o);
+  else if (cmd === 'lessons') await lessonsCmd(o._[0], o);
+  else if (cmd === 'improvements') await improvementsCmd(o._[0], o);
   else if (cmd === 'source') source(o._[0]);
   else if (cmd === 'diff') diff(o._[0], o._[1]);
   else if (cmd === 'baseline') baseline(o._[0], o._[1]);
   else if (cmd === 'upsert') upsert(o._[0], o._[1], o);
   else if (cmd === 'mark') mark(o._[0], o._[1], o);
   else if (cmd === 'synced') synced(o._[0]);
-  else if (cmd === 'zep' && o._[0] === 'push') await zepPush(o._.slice(1));
-  else if (cmd === 'zep' && o._[0] === 'session') await zepSession(o);
-  else if (cmd === 'zep' && o._[0] === 'search') await zepSearch(o._.slice(1).join(' '), o);
-  else fail('usage: node memory.mjs status|hook|source|diff|baseline|upsert|mark|synced|session video|session flush|session end|video state|video review|video sync|zep push|zep session|zep search (see the header of this file)');
+  else if (cmd === 'backfill') backfill(o);
+  else fail('usage: node memory.mjs status|hook|source|diff|baseline|upsert|mark|synced|session video|session end|video state|video review|video sync|index|store status|run sync|recall|extract|brief|lessons|improvements|backfill (see the header of this file)');
 }

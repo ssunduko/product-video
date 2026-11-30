@@ -2,7 +2,9 @@
 #   - unit: pure functions, no ffmpeg, no network;
 #   - integration: the real CLIs end to end (author -> script -> scenario, and
 #     cards.mjs with the presenter avatar on and off), with ffmpeg and
-#     synthetic clips. Neither calls a text-to-speech API, a browser or an app.
+#     synthetic clips, and the shared memory store against a local Weaviate
+#     container. Neither calls a text-to-speech API, a browser, an app or a
+#     cloud service.
 name: Tests
 
 on:
@@ -36,6 +38,21 @@ jobs:
     defaults:
       run:
         working-directory: pipeline
+    # a local Weaviate for the shared memory store's tests (store.test.mjs):
+    # anonymous access, no vectorizer, nothing leaves the runner
+    services:
+      weaviate:
+        image: semitechnologies/weaviate:1.41.0
+        ports:
+          - 8080:8080
+          - 50051:50051
+        env:
+          AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: 'true'
+          PERSISTENCE_DATA_PATH: /var/lib/weaviate
+          DEFAULT_VECTORIZER_MODULE: none
+          CLUSTER_HOSTNAME: node1
+    env:
+      WEAVIATE_TEST_URL: http://localhost:8080
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

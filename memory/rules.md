@@ -16,7 +16,8 @@ FAIL was applied straight away (2026-10-18). Also in `CLAUDE.md` and
 ### Every new video is a new session
 Before starting work on a new video (a new flow, trace or manifest), run
 `node pipeline/memory.mjs session video <name> --session <id>`. Every session
-ends with its conversation and a summary pushed to Zep (SessionEnd hook).
+ends with Claude extracting its facts, handoff, summary and proposed lessons
+into the shared memory store (SessionEnd hook).
 *Why:* the user wants each video's work attributable and summarized on its own
 (2026-10-24).
 

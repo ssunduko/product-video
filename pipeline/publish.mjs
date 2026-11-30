@@ -1,7 +1,7 @@
 // Publish a finished video: upload it to each configured destination (a Google
 // Drive folder with the Drive API, a YouTube channel with the YouTube Data API),
 // under the user's own Google account, and record the publication in the
-// video's state (memory/features/<app>/<name>.state.json), which goes to Zep.
+// video's state (memory/features/<app>/<name>.state.json), mirrored to the shared store.
 // Posting the links on the Jira ticket is Claude's job (the Atlassian MCP tool);
 // this prints the ticket and the comment for it.
 //
@@ -29,7 +29,7 @@
 // given. --approved means the user said to publish this video; never add it on
 // your own.
 //
-// Destinations: generic. memory/destinations.json names each kind and the .env
+// Destinations: generic. config/destinations.json names each kind and the .env
 // variable that holds it: PUBLISH_DEST (a Drive folder URL) and
 // PUBLISH_YOUTUBE_CHANNEL (a channel: @handle, its URL, or a UC... channel id).
 // Either may be left unset. No app is named in a variable. PUBLISH_YOUTUBE_THUMBNAIL
@@ -244,7 +244,7 @@ function plan(name) {
   const manifest = readJson(path.join(ROOT, 'videos', `${name}.json`), null) ?? fail(`no videos/${name}.json`);
   const state = readJson(home.state, null);
   const file = path.resolve(ROOT, manifest.output ?? `out/${name}.mp4`);
-  const confFile = path.join(ROOT, 'memory', 'destinations.json');
+  const confFile = path.join(ROOT, 'config', 'destinations.json');
   const conf = readJson(confFile, null) ?? fail(`${path.relative(ROOT, confFile)} is missing or not valid JSON`);
   const dests = readDestinations(process.env, conf);
   const drive = dests.find((d) => d.kind === 'google-drive-folder') ?? null;
@@ -263,7 +263,7 @@ function plan(name) {
   }
   const names =Object.values(conf.destinations ?? {}).map((d) => d.env).join(' or ');
   if (!dests.length) problems.push(`no destination: set ${names} in .env`);
-  for (const d of dests.filter((x) => !x.id)) problems.push(`${d.env} is not a ${d.kind} (see memory/destinations.json)`);
+  for (const d of dests.filter((x) => !x.id)) problems.push(`${d.env} is not a ${d.kind} (see config/destinations.json)`);
   const need = ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'];
   if (drive) need.push('GOOGLE_OAUTH_REFRESH_TOKEN');
   if (youtube) need.push('YOUTUBE_OAUTH_REFRESH_TOKEN');
