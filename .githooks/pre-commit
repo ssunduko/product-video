@@ -21,7 +21,7 @@ node docs/check.mjs
 status=$?
 
 # stage whatever the generator rewrote, so the commit carries the matching diagrams
-git add -- docs/C4.md docs/ProductVideo-C4.mdj docs/c4-*.puml 2>/dev/null
+git add -- docs/C4.md docs/ProductVideo-C4.mdj docs/c4-*.puml docs/persistence-*.puml 2>/dev/null
 
 if [ $status -ne 0 ]; then
   echo "" >&2

@@ -10,8 +10,8 @@
 //
 // Two kinds of drift, two answers:
 //
-// 1. Generated docs. Everything in docs/ except this file and c4-model.mjs
-//    is rendered from c4-model.mjs. They are regenerated here, never edited by hand,
+// 1. Generated docs. Every diagram in docs/ is rendered from c4-model.mjs or
+//    persistence-model.mjs. They are regenerated here, never edited by hand,
 //    so they cannot drift from the model.
 //
 // 2. Prose. The model's descriptions and README.md are written by people, so they
@@ -39,7 +39,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const MODE = process.argv.includes('--ci') ? 'ci' : process.argv.includes('--hook') ? 'hook' : 'local';
 
 // Files whose change can make the docs stale. Edits elsewhere are ignored by --hook.
-const WATCHED = [/^pipeline\/[^/]+\.mjs$/, /^pipeline\/package\.json$/, /^docs\/c4-model\.mjs$/, /^README\.md$/];
+const WATCHED = [/^pipeline\/[^/]+\.mjs$/, /^pipeline\/package\.json$/, /^docs\/c4-model\.mjs$/, /^docs\/persistence-model\.mjs$/, /^README\.md$/];
 
 // Env vars the code reads that belong to the OS, not to this project.
 const OS_ENV = new Set(['LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'PROGRAMFILES', 'PATH', 'HOME', 'USERPROFILE', 'TEMP', 'TMP']);
@@ -86,6 +86,12 @@ const gen = spawnSync(process.execPath, [path.join(GENERATED_DIR, 'c4-model.mjs'
 const problems = [];
 if (gen.status !== 0) {
   problems.push(`docs/c4-model.mjs failed to generate:\n${(gen.stdout + gen.stderr).trim().split('\n').slice(-8).join('\n')}`);
+}
+// the persistence diagrams (store.mjs record types, the hooks; the vector plot
+// from the committed persistence-vectors.json: never the live store here)
+const pgen = spawnSync(process.execPath, [path.join(GENERATED_DIR, 'persistence-model.mjs')], { cwd: ROOT, encoding: 'utf8' });
+if (pgen.status !== 0) {
+  problems.push(`docs/persistence-model.mjs failed to generate:\n${(pgen.stdout + pgen.stderr).trim().split('\n').slice(-8).join('\n')}`);
 }
 const after = snapshot();
 const regenerated = [...new Set([...Object.keys(before), ...Object.keys(after)])]
