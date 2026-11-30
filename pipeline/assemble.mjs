@@ -31,7 +31,8 @@ loadTarget(undefined); // .env, for the TTS provider the clip cache is keyed on
 // minutes, and reads as a deliberate fast-forward rather than a jump.
 //
 // AUTO_SPEED=<factor> adds SPEEDS_MS ranges by itself, from the waits the driver
-// logged: every wait (page open, element appearing or going) of at least
+// logged: every wait (page open, element appearing or going, and the time a
+// popup check spends looking for a popup that may never show) of at least
 // AUTO_SPEED_MIN_MS that has no narration over it is played at <factor>. Lines
 // are never sped up — a range is clipped to start after the previous line has
 // finished speaking and to end before the next one starts. Hand-written
@@ -304,6 +305,18 @@ fs.writeFileSync(`${raw}.opens.json`, JSON.stringify(
 ));
 
 fs.writeFileSync(`${raw}.narration.json`, JSON.stringify(cues, null, 1));
+
+// Popup checks (`if ... appears`) on the take's clock, for qa.mjs: one that
+// waited its whole timeout for a popup that never showed, with nothing said
+// over it, is a silent stretch the script can avoid. waitedMs is the real wait;
+// atMs..endMs is what is left of it in the take (shorter where it was sped up).
+fs.writeFileSync(`${raw}.guards.json`, JSON.stringify(
+  waits
+    .filter((w) => w.kind === 'guard')
+    .map((w) => ({ atMs: onTake(w.start), endMs: onTake(w.end), waitedMs: w.end - w.start, timeoutMs: w.timeoutMs, fired: w.fired, spec: w.spec }))
+    .filter((g) => g.atMs != null && g.endMs != null),
+  null, 1,
+));
 
 // The element boxes the driver measured, for compose.mjs's red frame: on the
 // same clock as everything else, normalised to the viewport like the cursor.

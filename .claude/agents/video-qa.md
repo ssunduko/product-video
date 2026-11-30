@@ -85,6 +85,13 @@ is a blurred value.
    `black-NN.jpg`). Classify each: loading (spinner, skeleton, blank panel),
    a deliberate hold on finished content, or a static page. Loading longer than
    ~2s on screen is a FAIL even if `qa.mjs` only warned.
+   A `guard` finding names the cause of one kind of still stretch: a popup check
+   (`if ... appears within Ns`) that waited its whole timeout, with nothing said,
+   for a popup that never showed. Find the frozen or dead-air stretch it caused
+   (take time; the deliverable is later by the intro and any cuts) and report it
+   under the `guard` tag with the fix: move the check right after a line in the
+   trace so the line plays over it, shorten its timeout, or speed it up with
+   AUTO_SPEED. A silent opening caused by one is a FAIL, like any idle opening.
 
 4. **Check the frame as a whole** on a few stills: banners across the top
    ("notifications are blocked", "integration disconnected"), cookie bars, chat
@@ -157,6 +164,7 @@ Be specific: name the beat, the line and the number to change.
 | `sync` (onset off its cue) | Audio really is shifted: check the narrated video was rendered from the take whose cues were used (`out/<video>/<part>/<take>.recordly` `videoPath`), then re-run narrate. |
 | `frozen` on a loading screen | Fast-forward it at assemble time (`SPEEDS_MS='[[startMs,endMs,factor]]'`, take timeline) or wait for the loaded state before the beat's narration; if it is the start of a take, start the take on the loaded page. |
 | `frozen` on finished content, with narration over it | Usually fine; WARN only. |
+| `guard` (a popup check waited its whole timeout in silence) | In the trace, move the `ifAppears` check right after a line so the line plays over its wait, or shorten its timeout; `AUTO_SPEED` fast-forwards the silent part of it. |
 | `deadair` | Add narration over the stretch (over-supply lines in the trace's `waitGone.narration`), shorten the `hold`, or let `tighten.mjs` take it (`--min` lower). Never let tighten take typed or streaming text: narrate over it, or drop frames with `SPEEDS_MS`. At a join between takes: trim the end of the first part / the start of the second before joining. |
 | `ghost` (faded or doubled text) | A tighten seam or a blended speed-up fell on changing text. Cover that stretch with `SPEEDS_MS` (it drops frames) so no silent run is left for tighten, or narrate over the typing in the trace. Over a chat panel's streaming answer, narrate instead of speeding it. |
 | picture behind the voice | Frames stamped earlier than the frame before them. `assemble.mjs` drops them since 2026-10-27: re-render takes assembled before that. |
@@ -196,7 +204,7 @@ Stills: <frames directory>
 
 Tag each finding with one of: `overlap`, `sync`, `line`, `loading`, `frozen`,
 `deadair`, `ghost`, `cursor`, `scroll`, `frame`, `banner`, `pii`, `loudness`,
-`streams`, `black`, `autospeed`, `highlight`, `waived`. Use the same tag for the same defect
+`streams`, `black`, `autospeed`, `highlight`, `guard`, `waived`. Use the same tag for the same defect
 in every video, so the state records compare.
 
 Order fails by time. Quote narration lines exactly. Never soften a FAIL into a

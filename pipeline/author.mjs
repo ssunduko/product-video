@@ -35,7 +35,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseScript, selectorsSidecarPath } from './script.mjs';
+import { parseScript, selectorsSidecarPath, silentGuardsInScript } from './script.mjs';
 import { loadTarget, scriptRealValues } from './target.mjs';
 import { cachedLineSeconds } from './tts.mjs';
 
@@ -515,6 +515,12 @@ export function pauseWarnings() {
       out.push(h.kind === 'overlap'
         ? `scripts/${f}: the say on line ${h.next} starts ${(-h.gapMs / 1000).toFixed(2)}s before the line ${h.line} one ends (measured clip): lengthen the hold between them`
         : `scripts/${f}: ${(h.gapMs / 1000).toFixed(1)}s of silence between the line ${h.line} one and line ${h.next}: shorten the hold, or narrate it`);
+    }
+    // a line's length: measured where rendered, else the author's slow estimate
+    for (const g of silentGuardsInScript(steps, (text) => ms(text) ?? speechMs(text))) {
+      out.push(`scripts/${f}: the popup check on line ${g.guard} waits up to ${(g.timeoutMs / 1000).toFixed(0)}s, ` +
+        `${(g.silentMs / 1000).toFixed(1)}s of it with nothing said, whenever the popup does not show: ` +
+        'put it right after a line so the line plays over it, shorten its timeout, or let AUTO_SPEED speed it up');
     }
   }
   return out;

@@ -7,8 +7,8 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { realValuesIn, scriptRealValues, maskValue, preflightProblem } from '../../target.mjs';
-import { talksBeforeLoad, guardsAfterFirstLine, parseScript, compileScript } from '../../script.mjs';
+import { realValuesIn, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings } from '../../target.mjs';
+import { talksBeforeLoad, guardsAfterFirstLine, silentGuardsInScript, silentGuardsInTake, SILENT_GUARD_MS, parseScript, compileScript } from '../../script.mjs';
 import { pauseHazards, LONG_GAP_MS, OVERLAP_TOLERANCE_MS, demoFromTrace } from '../../author.mjs';
 import { cardVoiceFilter, CARD_LUFS, SPEECH_NORM } from '../../tts.mjs';
 import { waitForMemory } from '../../runlog.mjs';
@@ -249,5 +249,54 @@ describe('waitForMemory', () => {
     const r = waitForMemory({ sleep: () => {}, log: (m) => logs.push(m), freeMb: () => 1600, waitS: 15, everyS: 5 });
     assert.deepEqual(r, { ok: false, freeMb: 1600, waitedS: 15 });
     assert.match(logs.at(-1), /still only 1600 MB free after 15s; going on.*--resume/);
+  });
+});
+
+describe('silent popup checks', () => {
+  const guard = (secs) => [`if @pop appears within ${secs}s`, '  click @pop', 'end'];
+
+  test('a long check with no line over it is flagged; one under a long enough line is not', () => {
+    const [g] = silentGuardsInScript(stepsOf('wait @btn within 5s', ...guard(10)), () => 3000);
+    assert.deepEqual(g, { guard: 11, timeoutMs: 10000, silentMs: 10000 });
+    assert.deepEqual(silentGuardsInScript(stepsOf('say "A long line."', ...guard(10)), () => 9000), []);
+  });
+
+  test('the line covers only what is left of it when the check starts', () => {
+    const [g] = silentGuardsInScript(stepsOf('say "Line."', 'hold 2s', ...guard(6)), () => 3000);
+    assert.equal(g.silentMs, 5000); // 1s of the line left over a 6s wait
+  });
+
+  test('a short check is below the threshold', () => {
+    assert.deepEqual(silentGuardsInScript(stepsOf(...guard(2)), () => null), []);
+    assert.ok(SILENT_GUARD_MS > 2000);
+  });
+
+  test('in a take: a check that waited its whole timeout, unnarrated, is flagged; a fired or narrated one is not', () => {
+    const g = { atMs: 1000, endMs: 6000, waitedMs: 5000, timeoutMs: 5000, fired: false, spec: '#pop' };
+    assert.deepEqual(silentGuardsInTake([g], []).map((x) => x.silentMs), [5000]);
+    assert.deepEqual(silentGuardsInTake([{ ...g, fired: true }], []), []);
+    assert.deepEqual(silentGuardsInTake([{ ...g, waitedMs: 1200 }], []), [], 'the popup showed early');
+    assert.deepEqual(silentGuardsInTake([g], [{ atMs: 500, durS: 5 }]), [], 'a line plays over it');
+    assert.deepEqual(silentGuardsInTake([{ ...g, endMs: 2500 }], []), [], 'sped up to under the threshold');
+  });
+});
+
+describe('preflight account checks', () => {
+  const ok = [{ open: '/settings', absent: '#agentOn', warn: 'an AI agent is on' }, { open: '/t', present: '.empty', withinS: 5, warn: 'the thread is not empty' }];
+
+  test('a well-formed list passes; each mistake is named', () => {
+    assert.deepEqual(preflightCheckErrors(ok), []);
+    assert.deepEqual(preflightCheckErrors(undefined), []);
+    assert.match(preflightCheckErrors({}).join(), /must be a list/);
+    const errs = preflightCheckErrors([{ absent: '#x', present: '#y', withinS: 99 }]).join('; ');
+    assert.match(errs, /needs "open"/);
+    assert.match(errs, /one of "absent" or "present"/);
+    assert.match(errs, /needs "warn"/);
+    assert.match(errs, /"withinS" must be 1-60/);
+  });
+
+  test('absent warns when seen, present when not seen', () => {
+    assert.deepEqual(preflightCheckWarnings(ok, [false, true]), []);
+    assert.deepEqual(preflightCheckWarnings(ok, [true, false]), ['an AI agent is on', 'the thread is not empty']);
   });
 });

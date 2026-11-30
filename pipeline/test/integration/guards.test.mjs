@@ -105,6 +105,19 @@ describe('build.mjs refuses a script out of step with its trace', () => {
     assert.doesNotMatch(out, /part 2\/2/);
   });
 
+  test('a part\'s account checks must be well formed, and reach the preflight', () => {
+    const c = copy();
+    const write = (preflight) => fs.writeFileSync(c.manifest, JSON.stringify({ name: 'stale', parts: [{ name: 'one', script: 'scripts/grammar-tour-trace.demo', preflight }] }));
+    write([{ open: '/settings', warn: 'no selector' }]);
+    let r = build(c);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /part "one": preflight\[0\] needs one of "absent" or "present"/);
+    assert.doesNotMatch(r.out, /--- one preflight/, 'refused before anything ran');
+    write([{ open: '/settings', absent: '#agentOn', warn: 'an AI agent is on' }]);
+    r = build(c);
+    assert.match(r.out, /--- one preflight: node driver\.mjs .* --preflight --checks \[\{"open":"\/settings","absent":"#agentOn","warn":"an AI agent is on"\}\]/);
+  });
+
   test('--no-record skips the preflight', () => {
     const c = copy();
     const r = spawnSync(process.execPath, ['build.mjs', c.manifest, '--no-gate', '--no-record'], {
@@ -151,6 +164,27 @@ describe('qa.mjs reruns without touching what it did not write', { skip: !hasFfm
     assert.equal(fs.readFileSync(path.join(frames, 'review.json'), 'utf8'), '{"verdict":"PASS"}');
     assert.ok(!left.includes('line-99.jpg') && !left.includes('frozen-07.jpg'), 'its own stale stills are gone');
     assert.ok(left.includes('qa.json'), 'its report is written');
+  });
+});
+
+describe('qa.mjs names a popup check that waited in silence', { skip: !hasFfmpeg && 'ffmpeg not installed' }, () => {
+  test('a check that waited its whole timeout with nothing said is a guard warning; a fired one is not', () => {
+    const dir = tempDir('qa-guard');
+    const video = makeClip(path.join(dir, 'final.mp4'), { color: 'blue', size: '640x360', seconds: 8 });
+    const cues = path.join(dir, 'raw.mp4.narration.json');
+    fs.writeFileSync(cues, JSON.stringify([{ atMs: 200, text: 'Hi.' }]));
+    fs.writeFileSync(path.join(dir, 'raw.mp4.guards.json'), JSON.stringify([
+      { atMs: 1000, endMs: 6000, waitedMs: 5000, timeoutMs: 5000, fired: false, spec: '#survey' },
+      { atMs: 6500, endMs: 7500, waitedMs: 1000, timeoutMs: 5000, fired: true, spec: '#cookies' },
+    ]));
+    runStage('qa.mjs', ['--video', video, '--cues', cues, '--frames', path.join(dir, 'qa'), '--no-frames'], { DEMO_OUT: path.join(dir, 'out') });
+    const report = JSON.parse(fs.readFileSync(path.join(dir, 'qa', 'qa.json'), 'utf8'));
+    const guards = report.findings.filter((f) => f.check === 'guard');
+    assert.equal(guards.length, 1, JSON.stringify(report.findings.map((f) => f.check)));
+    assert.equal(guards[0].level, 'WARN');
+    assert.equal(guards[0].atS, 1);
+    assert.match(guards[0].message, /popup check for #survey waited its whole 5s.*5\.0s of it with nothing said/);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

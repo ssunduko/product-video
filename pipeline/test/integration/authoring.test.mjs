@@ -53,5 +53,8 @@ describe('authoring pipeline', () => {
     const r = runStage('author.mjs', ['--check']);
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /script check passed/);
+    // the committed example's consent check waits 5s right after sign-in with
+    // nothing said: a warning, not a failure
+    assert.match(r.out, /scripts\/signed-in-tour\.demo: the popup check on line 28 waits up to 5s, 5\.0s of it with nothing said/);
   });
 });

@@ -6272,7 +6272,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: author.mjs · Node.js\n\nTurns an observed walk of the app into the DSL. Reads a trace — the selectors found and the wait times measured — and emits the .demo and its selector sidecar together. Sizes the narration to each measured wait, reports any line that will not fit, and proposes a SPEEDS_MS range for whatever narration cannot cover. With --check it re-authors every trace in memory and fails while a committed script differs (pre-commit and CI), and warns where a pause does not fit the measured clip of the line before it. Optional: a .demo can be written by hand."
+              "documentation": "Technology: author.mjs · Node.js\n\nTurns an observed walk of the app into the DSL. Reads a trace — the selectors found and the wait times measured — and emits the .demo and its selector sidecar together. Sizes the narration to each measured wait, reports any line that will not fit, and proposes a SPEEDS_MS range for whatever narration cannot cover. With --check it re-authors every trace in memory and fails while a committed script differs (pre-commit and CI), and warns where a pause does not fit the measured clip of the line before it, and where a popup check would wait in silence. Optional: a .demo can be written by hand."
             },
             {
               "_type": "UMLClass",
@@ -6296,7 +6296,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: driver.mjs · Node.js + puppeteer-core\n\nLaunches Chrome, signs in if the target says to, runs the flow, and records a screencast plus cursor, click and narration-cue telemetry, plus the real start and end of every wait. Per target it records from its own Chrome profile, keeps chat widgets from loading and hides app banners. Forces a fresh frame after every wait resolves, so a loaded page never shows a stale spinner. With --preflight it only checks the profile is signed in at the start page. Closes Chrome cleanly so cookies flush."
+              "documentation": "Technology: driver.mjs · Node.js + puppeteer-core\n\nLaunches Chrome, signs in if the target says to, runs the flow, and records a screencast plus cursor, click and narration-cue telemetry, plus the real start and end of every wait. Per target it records from its own Chrome profile, keeps chat widgets from loading and hides app banners. Forces a fresh frame after every wait resolves, so a loaded page never shows a stale spinner. Logs every popup check with its timeout and whether it fired. With --preflight it only checks the profile is signed in at the start page, plus the look-only account checks of a part. Closes Chrome cleanly so cookies flush."
             },
             {
               "_type": "UMLClass",
@@ -6308,7 +6308,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: assemble.mjs · Node.js + ffmpeg\n\nTurns frames into raw.mp4 / cut.mp4. Applies CUTS_MS (drop) and SPEEDS_MS (keep, play fast) and puts the cursor and narration telemetry through the same shift, so nothing desyncs. With AUTO_SPEED it fast-forwards every logged wait nobody is talking over. Prints the largest inter-frame gaps."
+              "documentation": "Technology: assemble.mjs · Node.js + ffmpeg\n\nTurns frames into raw.mp4 / cut.mp4. Applies CUTS_MS (drop) and SPEEDS_MS (keep, play fast) and puts the cursor and narration telemetry through the same shift, so nothing desyncs. With AUTO_SPEED it fast-forwards every logged wait nobody is talking over, popup checks included, and writes the popup checks on the take clock for the quality gate. Prints the largest inter-frame gaps."
             },
             {
               "_type": "UMLClass",
@@ -6536,7 +6536,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: qa.mjs · Node.js + ffmpeg\n\nMeasures what a viewer notices and a stage only warns about: two narration lines at once, a line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, loudness, and a deliverable built from a previous take. Writes a report and a still per line and per flagged range (a rerun replaces only those, leaving review reports beside them), and exits 1 on any failure."
+              "documentation": "Technology: qa.mjs · Node.js + ffmpeg\n\nMeasures what a viewer notices and a stage only warns about: two narration lines at once, a line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, loudness, a popup check that waited its whole timeout in silence, and a deliverable built from a previous take. Writes a report and a still per line and per flagged range (a rerun replaces only those, leaving review reports beside them), and exits 1 on any failure."
             },
             {
               "_type": "UMLClass",
