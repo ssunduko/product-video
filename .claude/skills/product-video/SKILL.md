@@ -55,7 +55,7 @@ the shell consumes the bare `--`, npm never forwards it, and there is no error.
 
 ## Procedure
 
-0. **Start the video's session.** A new video is a new session in Zep: run
+0. **Start the video's session.** A new video is a new session: run
    `node ../../../pipeline/memory.mjs session video <name> --session <id>` (the
    SessionStart context gives the id) before any other step.
 

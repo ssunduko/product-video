@@ -395,8 +395,8 @@ const chromeExt = mk(pkgContext, 'external', 'Claude in Chrome extension', 'Brow
   'take itself stays with the CDP driver.');
 const ttsApi = mk(pkgContext, 'external', 'Text-to-speech API', 'ElevenLabs or OpenAI',
   'Chosen by DEMO_TTS, or by whichever key is set. Anthropic has no TTS API, so this is a third ' +
-  'party. Keys come from the shell or .env, never a committed file. With Zep, the only network ' +
-  'dependencies other than the app under demo. With DEMO_AVATAR on, ElevenLabs reads the narration ' +
+  'party. Keys come from the shell or .env, never a committed file. With Weaviate Cloud and Claude, the only ' +
+  'network dependencies other than the app under demo. With DEMO_AVATAR on, ElevenLabs reads the narration ' +
   'in the presenter avatar voice (DEMO_AVATAR_VOICE) instead of DEMO_TTS_VOICE.');
 const elevenCreative = mk(pkgContext, 'external', 'ElevenCreative', 'ElevenLabs web app · by hand',
   'Where the presenter avatar clips are made: Image and Video, Avatars, Create Lip Sync, with the ' +
@@ -414,7 +414,7 @@ const qaAgent = mk(pkgContext, 'external', 'video-qa agent', 'Claude Code subage
 
 const memoryAgent = mk(pkgContext, 'external', 'memory agent', 'Claude Code subagent',
   'Runs at session start when a feature source is stale: lists each online source of an app with its ' +
-  'MCP tool, reads what changed, merges its features into the catalog and pushes them to Zep. Read-only on ' +
+  'MCP tool, reads what changed, merges its features into the catalog and indexes them into the shared store. Read-only on ' +
   'the sources. Defined in .claude/agents/memory.md.');
 const featureSource = mk(pkgContext, 'external', 'Online feature sources', 'e.g. a Google Drive folder per app',
   'Where the features of each app are published, located by FEATURE_SOURCE in .env (the app it feeds: FEATURE_SOURCE_APP). Reachable only ' +
@@ -429,9 +429,14 @@ const youtubeChannel = mk(pkgContext, 'external', 'YouTube channel', 'YouTube Da
 const jiraTickets = mk(pkgContext, 'external', 'Jira', 'Atlassian MCP',
   'The ticket each video is for (the manifest names it). Claude posts the published link there as a ' +
   'comment through the Atlassian MCP tool; the pipeline only records that it was posted.');
-const zepCloud = mk(pkgContext, 'external', 'Zep Cloud', '@getzep/zep-cloud · HTTPS',
-  'Searchable memory: one graph per app for feature pages, traces and manifests, one for rules and ' +
-  'pipeline notes, and a thread per working session. Key in ZEP_API_KEY (.env).');
+const claudeExtract = mk(pkgContext, 'external', 'Claude (session extraction)', 'claude -p (Claude Code login) or Anthropic API · @anthropic-ai/sdk',
+  'Reads a finished working session, masked, and returns schema-checked facts, a handoff and proposed ' +
+  'lessons and improvements. Reached through the Claude Code login of the machine (no key) or the API ' +
+  '(ANTHROPIC_API_KEY), by MEMORY_EXTRACT_VIA.');
+const weaviateCloud = mk(pkgContext, 'external', 'Weaviate Cloud', '@weaviate/node · HTTPS + gRPC',
+  'The shared memory store: one collection of typed records (files and sidecars, video ' +
+  'states, builds, reviews, publications) shared by everyone on the pipeline. Embeds only the text of ' +
+  'records meant for semantic search (Weaviate Embeddings). WEAVIATE_URL and WEAVIATE_API_KEY in .env.');
 
 const dL1 = diagram(pkgContext, 'c4-l1-context', 'C4-L1 — System Context',
   'Level 1. The pipeline as one box, with the people who use it and the systems it depends on.');
@@ -447,7 +452,8 @@ const dL1 = diagram(pkgContext, 'c4-l1-context', 'C4-L1 — System Context',
   const vQaAgent = place(dL1, qaAgent, 440, 620);
   const vMemoryAgent = place(dL1, memoryAgent, 1160, 240);
   const vSources = place(dL1, featureSource, 1160, 460);
-  const vZep = place(dL1, zepCloud, 1160, 60);
+  const vWeaviate = place(dL1, weaviateCloud, 1160, 60);
+  const vClaudeX = place(dL1, claudeExtract, 1520, 60);
   const vDest = place(dL1, videoDest, 1160, 620);
   const vJira = place(dL1, jiraTickets, 800, 780);
   const vYoutube = place(dL1, youtubeChannel, 1160, 780);
@@ -463,7 +469,8 @@ const dL1 = diagram(pkgContext, 'c4-l1-context', 'C4-L1 — System Context',
   link(dL1, pkgContext, vSystem, vFfmpeg, 'Encodes, decodes and filters via', 'child process');
   link(dL1, pkgContext, vSystem, vTts, 'Renders speech via', 'HTTPS');
   link(dL1, pkgContext, vQaAgent, vSystem, 'Reviews every video built by');
-  link(dL1, pkgContext, vSystem, vZep, 'Stores feature catalogs, pages, traces and session threads in', 'HTTPS');
+  link(dL1, pkgContext, vSystem, vWeaviate, 'Indexes files, sidecars and video states in', 'HTTPS + gRPC');
+  link(dL1, pkgContext, vSystem, vClaudeX, 'Has each finished session read for facts, a handoff and lessons by', 'child process or HTTPS');
   link(dL1, pkgContext, vSystem, vDest, 'Publishes approved videos to', 'HTTPS');
   link(dL1, pkgContext, vSystem, vYoutube, 'Uploads approved videos to', 'HTTPS');
   link(dL1, pkgContext, vAuthor, vJira, 'Posts the published link on the ticket (through Claude)', 'MCP');
@@ -613,15 +620,17 @@ const cPublish = mk(pkgContainers, 'container', 'Publisher', 'publish.mjs · Nod
   'a timed English .srt from the narration and card voices, snapped to the speech in the voice-only track ' +
   '(the music bed fills the pauses of the final mix); an explainer line, and each piece of a long one, is ' +
   'placed on its spoken words from the voiceover word times.');
-const cMemory = mk(pkgContainers, 'container', 'Memory', 'memory.mjs · Node.js + @getzep/zep-cloud',
+const cMemory = mk(pkgContainers, 'container', 'Memory', 'memory.mjs · store.mjs · memory-index.mjs · Node.js + @weaviate/node',
   'Bookkeeping for project memory: finds the source of each app from .env, diffs a remote listing against ' +
   'the sync lock next to the catalog (files older than the catalog are its baseline), merges new features into ' +
-  'the catalog, reports stale sources (SessionStart hook and build.mjs), and pushes changed catalog ' +
-  'features, pages, traces and manifests to Zep.');
+  'the catalog, reports stale sources (SessionStart hook and build.mjs), and indexes every file, sidecar, ' +
+  'video state and run into the shared memory store (Weaviate), with search, session extraction and the ' +
+  'self-learning loop.');
 const dMemory = mk(pkgContainers, 'store', 'Project memory', 'memory/ · committed',
   'rules.md (imported by CLAUDE.md), features/{app}/data/features.json (the feature catalog, the initial set), ' +
-  'features/{app}/*.md (one page per filmed feature, naming its videos), sources.json (generic: kinds ' +
-  'of source; locations are in .env). A private app folder is gitignored.');
+  'features/{app}/*.md (one page per filmed feature, naming its videos), pipeline-lessons.md. The settings ' +
+  'that feed and publish it (config/sources.json, config/destinations.json) name no app; locations are in .env. ' +
+  'A private app folder is gitignored.');
 const dProfiles = mk(pkgContainers, 'store', 'Browser profiles', 'profile/, profile-*/ · gitignored',
   'Chrome user-data directories holding signed-in sessions, one per target that needs its own ' +
   'user. Signed in by hand once; a take never signs out. Sensitive: whoever has the folder has ' +
@@ -697,7 +706,7 @@ const dL2 = diagram(pkgContainers, 'c4-l2-containers', 'C4-L2 — Containers',
   const vMemoryStore = place(dL2, dMemory, 620, 860);
   const vMemoryAgent = place(dL2, memoryAgent, 1000, 860);
   const vFeatureSource = place(dL2, featureSource, 1280, 860);
-  const vZep = place(dL2, zepCloud, 1560, 860);
+  const vWeaviate2 = place(dL2, weaviateCloud, 1560, 860);
   const vPublish = place(dL2, cPublish, 340, 1020);
   const vDest2 = place(dL2, videoDest, 1000, 1020);
   const vYoutube2 = place(dL2, youtubeChannel, 1000, 1180);
@@ -766,9 +775,9 @@ const dL2 = diagram(pkgContainers, 'c4-l2-containers', 'C4-L2 — Containers',
 
   link(dL2, pkgContainers, vMemoryAgent, vFeatureSource, 'Lists and reads', 'MCP');
   link(dL2, pkgContainers, vMemoryAgent, vMemoryStore, 'Writes the feature pages');
-  link(dL2, pkgContainers, vMemoryAgent, vMemory, 'Runs diff, mark, synced, zep push', 'CLI');
+  link(dL2, pkgContainers, vMemoryAgent, vMemory, 'Runs diff, mark, synced, index', 'CLI');
   link(dL2, pkgContainers, vMemory, vMemoryStore, 'Reads sources; writes the lock');
-  link(dL2, pkgContainers, vMemory, vZep, 'Pushes documents, sessions; searches', 'HTTPS');
+  link(dL2, pkgContainers, vMemory, vWeaviate2, 'Writes file, sidecar and video state records', 'HTTPS + gRPC');
   link(dL2, pkgContainers, vMemory, vTraces, 'Pushes traces');
   link(dL2, pkgContainers, vMemory, vManifests, 'Pushes manifests');
   link(dL2, pkgContainers, vBuild, vMemory, 'Warns on stale sources', 'import');
@@ -1743,7 +1752,7 @@ const pkgBuild = pkg(
 // text between two double-dashes as strikethrough.
 const bManifest = mk(pkgBuild, 'component', 'Manifest reader', 'videos/*.json',
   'The parts in recording order, the env every stage gets, the crossfade and the silence to keep ' +
-  'either side of a join. The only, no-record, join-only and no-gate flags pick what runs.');
+  'either side of a join. The only, no-record, join-only, no-gate and resume flags pick what runs.');
 const bFolders = mk(pkgBuild, 'component', 'Part folders', 'paths.mjs · DEMO_OUT',
   "Each part builds in out/{video}/{part}/, so no take overwrites another's fixed-name stage " +
   'files. The TTS clip cache stays shared.');
@@ -1764,9 +1773,14 @@ const bJoinGate = mk(pkgBuild, 'component', 'Joined gate', 'qa.mjs --cues none',
   'left out.');
 const bState = mk(pkgBuild, 'component', 'Video state recorder', 'memory.mjs recordVideo · video sync',
   'On every way a build ends (built, failed the quality gate, failed outright) records the outcome, ' +
-  'scope and qa counts in the video state file next to its page, and sends it to Zep.');
+  'scope and qa counts in the video state file next to its page, and mirrors it to the shared store.');
 const bReport = mk(pkgBuild, 'component', 'Build report', 'build.json',
   'The trims and every verdict, beside the parts.');
+const bJournal = mk(pkgBuild, 'component', 'Run journal', 'runlog.mjs · run.json · run.lock · resume',
+  'Every step goes through it: its inputs (arguments, env, files given, the previous step outputs), the ' +
+  'files it wrote and how it ended. A lock stops two builds of one video; a lock whose process is gone ' +
+  'marks that run interrupted. With resume, a finished step with the same inputs and intact files is ' +
+  'skipped. Mirrored to the shared memory store after each step (memory.mjs run sync).');
 
 const dL3build = diagram(pkgBuild, 'c4-l3-build',
   'C4-L3 — Components · Build Orchestrator (build.mjs)',
@@ -1774,8 +1788,8 @@ const dL3build = diagram(pkgBuild, 'c4-l3-build',
   { macro: 'Container_Boundary', name: 'Build Orchestrator' });
 {
   const vAuthor = place(dL3build, author, 60, 40);
-  const [vMan, vFold, vRun, vGate, vTrim, vJoin, vJGate, vRep, vState] = grid(dL3build,
-    [bManifest, bFolders, bRunner, bGate, bTrim, bJoin, bJoinGate, bReport, bState], { y: 200, cols: 3 });
+  const [vMan, vFold, vRun, vGate, vTrim, vJoin, vJGate, vRep, vState, vJournal] = grid(dL3build,
+    [bManifest, bFolders, bRunner, bGate, bTrim, bJoin, bJoinGate, bReport, bState, bJournal], { y: 200, cols: 3 });
   const [vManifests, vWork, vStages, vQa, vFfmpeg, vMemoryC] =
     column(dL3build, [dManifests, dWork, cDriver, cQa, ffmpeg, cMemory], { dy: 150 });
 
@@ -1798,7 +1812,11 @@ const dL3build = diagram(pkgBuild, 'c4-l3-build',
   link(dL3build, pkgBuild, vRep, vWork, 'Writes build.json');
   link(dL3build, pkgBuild, vGate, vState, 'A failed gate to');
   link(dL3build, pkgBuild, vRep, vState, 'The finished build to');
-  link(dL3build, pkgBuild, vState, vMemoryC, 'Records the state and sends it to Zep via', 'import + child process');
+  link(dL3build, pkgBuild, vState, vMemoryC, 'Records the state and mirrors it to the store via', 'import + child process');
+  link(dL3build, pkgBuild, vRun, vJournal, 'Runs each step through (skipped on resume when unchanged)', 'import');
+  link(dL3build, pkgBuild, vJoin, vJournal, 'Join, music and joined gate through');
+  link(dL3build, pkgBuild, vJournal, vWork, 'Writes run.json and run.lock');
+  link(dL3build, pkgBuild, vJournal, vMemoryC, 'Mirrors the journal to the store via (run sync)', 'child process');
 }
 
 // ======================================== L3 · 11 — components: memory ==
@@ -1806,10 +1824,10 @@ const pkgMemory = pkg(
   '3.11 — Components · Memory',
   'Inside memory.mjs. Bookkeeping for project memory: it never reads an online source itself ' +
     '(only the memory agent can, through MCP tools), but it decides what changed, merges what the ' +
-    'agent found, and keeps Zep in step with the repo.',
+    'agent found, and keeps the shared store (Weaviate) in step with the repo.',
 );
 
-const mSource = mk(pkgMemory, 'component', 'Source resolver', 'sources.json + .env · source',
+const mSource = mk(pkgMemory, 'component', 'Source resolver', 'config/sources.json + .env · source',
   'Finds the apps (one folder per app under memory/features), the catalog of each, and its online ' +
   'source from FEATURE_SOURCE in .env (for the app FEATURE_SOURCE_APP names); recognises the kind of source and names the tools to ' +
   'list and read it.');
@@ -1826,27 +1844,43 @@ const mStale = mk(pkgMemory, 'component', 'Staleness check', 'staleSources() · 
   'Apps whose source was last synced longer ago than the limit. Read by the session hook and by ' +
   'build.mjs.');
 const mHook = mk(pkgMemory, 'component', 'Session hook', 'hook · SessionStart',
-  'Runs when a Claude Code session starts: attributes the session to its user, opens its Zep ' +
-  'thread, and asks Claude to launch the memory agent when a source is stale.');
-const mUsers = mk(pkgMemory, 'component', 'Session attribution', 'MEMORY_USER · Zep users and threads',
-  'One Zep user per person (MEMORY_USER, else git user.email) and one thread per Claude session; ' +
-  'zep session adds notes to it.');
+  'Runs when a Claude Code session starts: names who it is attributed to (MEMORY_USER; not stored), asks Claude to launch the memory agent when a source is stale, and puts the shared memory ' +
+  'brief in context (open videos, the last handoff, lessons awaiting review), restarting extractions ' +
+  'that never finished. Stands down inside an extraction (MEMORY_EXTRACTING).');
+const mExtract = mk(pkgMemory, 'component', 'Session extraction', 'extract.mjs · extract · brief · SessionEnd',
+  'When a session ends, starts in the background: the masked turns and the facts already known go to Claude ' +
+  '(claude -p under the Claude Code login, or the API), which returns schema-checked facts, a handoff per ' +
+  'video and proposed lessons and improvements. Written to the store as private records; a fact it replaces ' +
+  'is marked superseded. brief, and session video, show what the store holds for a video.');
 const mVideo = mk(pkgMemory, 'component', 'Video state', 'video state · video review · video accept · video sync',
   'One state file per video next to its page: status (not built, build failed, qa failed, awaiting ' +
   'review, review failed, done, accepted, published), last build with qa counts, the visual review, the ' +
   "user's acceptance of a build with open findings (never recorded as a PASS) and a history. " +
-  'Generates the Video status section of the page, sends the state to the app graph and posts the whole ' +
-  'status to the video thread.');
-const mRecorder = mk(pkgMemory, 'component', 'Session recorder', 'session flush (Stop) · session end (SessionEnd) · session video',
-  'After every Claude turn, and at the end, pushes what the person typed and Claude answered from the transcript, tool output left out and ' +
-  'emails and phone numbers masked, then a summary built from the record: prompts, files changed, ' +
-  'commits, pull requests. Each new video starts a new thread, so a video is a session of its own.');
-const mPush = mk(pkgMemory, 'component', 'Zep publisher', 'zep push',
-  'Turns catalogs (one document per feature), video pages, rules, pipeline lessons, flows, traces and ' +
-  'manifests (not generated scripts or videos) into Zep documents in the graph of their app. Sends only what changed; a full push ' +
-  'removes documents whose file is gone.');
-const mSearch = mk(pkgMemory, 'component', 'Zep search', 'zep search',
-  'Facts from the graph of one app, or of all of them.');
+  'Generates the Video status section of the page and mirrors the state, with evidence of what went wrong, to ' +
+  'the shared store (video sync).');
+const mRecorder = mk(pkgMemory, 'component', 'Session recorder', 'session end (SessionEnd) · session video · backfill',
+  'Records that a session ended and starts its extraction; session video tells the store which video a ' +
+  'session works on. backfill queues earlier sessions Claude Code still keeps for extraction.');
+const mStoreC = mk(pkgMemory, 'component', 'Memory store', 'store.mjs · @weaviate/node',
+  'One Weaviate collection of typed records keyed by (type, key), so a record written again replaces ' +
+  'itself. Puts, gets, lists by field, counts, removes and searches: hybrid (keywords and meaning) over the ' +
+  'searchable types on Weaviate, keywords (BM25) on the JSON file that stands in for it (file: URLs) in tests ' +
+  'and dry runs. Only types meant for semantic search carry the embedded text.');
+const mIndex = mk(pkgMemory, 'component', 'Repo indexer', 'memory-index.mjs · index · store status',
+  'Walks the flows, traces, scripts, storyboards, manifests, memory pages and each video folder in out/; ' +
+  'records each file with its kind, video, app, privacy (git-ignored), hash and what it was generated ' +
+  'from, and each video state as video, build, review and publication records; cuts the readable files ' +
+  '(pages, rules, lessons, flows, narration, catalog features, manifest descriptions) into titled search ' +
+  'chunks. Writes only what changed and removes what is gone.');
+const mLessons = mk(pkgMemory, 'component', 'Self-learning loop', 'lessons.mjs · lessons · improvements',
+  'Evidence from video states (failed builds, gates and reviews, acceptances) and run journals (failed or cut-off ' +
+  'steps); lessons and improvements Claude proposed wait for a person to approve, reject, revise, retire or promote ' +
+  'them. Each session reports whether published lessons held or broke: five holds make one ready to become a rule, ' +
+  'two breaks mark it for revising. Generates memory/pipeline-lessons.md from the published, public lessons, keeping ' +
+  'the file title, introductions and headings, and importing bullets edited by hand first.');
+const mRecall = mk(pkgMemory, 'component', 'Recall', 'recall',
+  'Searches the store for a question, narrowed by app, video or type first, and prints each hit with its ' +
+  'title, file and score.');
 
 const dL3memory = diagram(pkgMemory, 'c4-l3-memory',
   'C4-L3 — Components · Memory (memory.mjs)',
@@ -1855,16 +1889,15 @@ const dL3memory = diagram(pkgMemory, 'c4-l3-memory',
 {
   const vAgent = place(dL3memory, memoryAgent, 60, 40);
   const vMemAuthor = place(dL3memory, author, 400, 40);
-  const [vSrc, vDiff, vCat, vLock, vStale, vHook, vUsers, vPush, vSearch, vRec, vVideo] = grid(dL3memory,
-    [mSource, mDiff, mCatalog, mLock, mStale, mHook, mUsers, mPush, mSearch, mRecorder, mVideo], { y: 200, cols: 3 });
-  const [vStore, vTraces, vManifests, vBuild, vZep] =
-    column(dL3memory, [dMemory, dTraces, dManifests, cBuild, zepCloud], { dy: 150 });
+  const [vSrc, vDiff, vCat, vLock, vStale, vHook, vRec, vVideo, vIndexer, vMemStore, vRecall, vExtract, vLessons] = grid(dL3memory,
+    [mSource, mDiff, mCatalog, mLock, mStale, mHook, mRecorder, mVideo, mIndex, mStoreC, mRecall, mExtract, mLessons], { y: 200, cols: 3 });
+  const [vStore, vTraces, vManifests, vBuild, vWeaviate3, vClaudeX3] =
+    column(dL3memory, [dMemory, dTraces, dManifests, cBuild, weaviateCloud, claudeExtract], { dy: 150 });
 
   link(dL3memory, pkgMemory, vAgent, vSrc, 'Asks where the source is', 'CLI');
   link(dL3memory, pkgMemory, vAgent, vDiff, 'Hands the source listing to', 'CLI');
   link(dL3memory, pkgMemory, vAgent, vCat, 'Hands the features it read to', 'CLI');
-  link(dL3memory, pkgMemory, vAgent, vPush, 'Runs', 'CLI');
-  link(dL3memory, pkgMemory, vSrc, vStore, 'Reads sources.json and the catalogs');
+  link(dL3memory, pkgMemory, vSrc, vStore, 'Reads config/sources.json and the catalogs');
   link(dL3memory, pkgMemory, vDiff, vLock, 'Compares with');
   link(dL3memory, pkgMemory, vCat, vStore, 'Writes data/features.json');
   link(dL3memory, pkgMemory, vCat, vLock, 'Then records the file in');
@@ -1872,21 +1905,29 @@ const dL3memory = diagram(pkgMemory, 'c4-l3-memory',
   link(dL3memory, pkgMemory, vStale, vLock, 'Reads the last sync from');
   link(dL3memory, pkgMemory, vBuild, vStale, 'Warns on stale sources', 'import');
   link(dL3memory, pkgMemory, vHook, vStale, 'Checks');
-  link(dL3memory, pkgMemory, vHook, vUsers, 'Opens the session thread via');
-  link(dL3memory, pkgMemory, vUsers, vZep, 'Users, threads, messages', 'HTTPS');
-  link(dL3memory, pkgMemory, vRec, vUsers, 'Opens and switches threads via');
-  link(dL3memory, pkgMemory, vRec, vZep, 'Conversation and summary messages', 'HTTPS');
   link(dL3memory, pkgMemory, vBuild, vVideo, 'Records every build', 'import');
   link(dL3memory, pkgMemory, vMemAuthor, vVideo, 'Records the visual review (through Claude)', 'CLI');
   link(dL3memory, pkgMemory, vVideo, vStore, 'Writes the state file and the page status');
-  link(dL3memory, pkgMemory, vVideo, vPush, 'Sends the state via');
-  link(dL3memory, pkgMemory, vVideo, vZep, 'Posts each change to the video thread', 'HTTPS');
   link(dL3memory, pkgMemory, vMemAuthor, vRec, 'Starts each new video as a new session (through Claude)', 'CLI');
-  link(dL3memory, pkgMemory, vPush, vStore, 'Reads catalogs, pages, rules');
-  link(dL3memory, pkgMemory, vPush, vTraces, 'Reads');
-  link(dL3memory, pkgMemory, vPush, vManifests, 'Reads');
-  link(dL3memory, pkgMemory, vPush, vZep, 'Adds and deletes episodes', 'HTTPS');
-  link(dL3memory, pkgMemory, vSearch, vZep, 'Searches facts', 'HTTPS');
+  link(dL3memory, pkgMemory, vMemAuthor, vIndexer, 'Runs index and store status', 'CLI');
+  link(dL3memory, pkgMemory, vIndexer, vStore, 'Reads pages, rules and video states');
+  link(dL3memory, pkgMemory, vIndexer, vTraces, 'Reads');
+  link(dL3memory, pkgMemory, vIndexer, vManifests, 'Reads');
+  link(dL3memory, pkgMemory, vIndexer, vMemStore, 'Writes the records that changed via');
+  link(dL3memory, pkgMemory, vVideo, vMemStore, 'Mirrors each video state via (video sync)');
+  link(dL3memory, pkgMemory, vMemStore, vWeaviate3, 'Typed records', 'HTTPS + gRPC');
+  link(dL3memory, pkgMemory, vAgent, vRecall, 'Searches the memory with', 'CLI');
+  link(dL3memory, pkgMemory, vRecall, vMemStore, 'Hybrid search via');
+  link(dL3memory, pkgMemory, vAgent, vIndexer, 'Runs index after a sync', 'CLI');
+  link(dL3memory, pkgMemory, vRec, vExtract, 'Starts in the background at session end', 'child process');
+  link(dL3memory, pkgMemory, vExtract, vClaudeX3, 'The masked session; schema-checked answer', 'child process or HTTPS');
+  link(dL3memory, pkgMemory, vExtract, vMemStore, 'Facts, handoffs, proposals via');
+  link(dL3memory, pkgMemory, vHook, vExtract, 'The brief, and missed extractions, from');
+  link(dL3memory, pkgMemory, vExtract, vLessons, 'Proposals and lesson outcomes to');
+  link(dL3memory, pkgMemory, vVideo, vLessons, 'Evidence from each video state to');
+  link(dL3memory, pkgMemory, vMemAuthor, vLessons, 'Approves, rejects, revises, retires and promotes (through Claude)', 'CLI');
+  link(dL3memory, pkgMemory, vLessons, vMemStore, 'Evidence, lessons, improvements via');
+  link(dL3memory, pkgMemory, vLessons, vStore, 'Generates pipeline-lessons.md in');
 }
 
 // ===================================== L3 · 12 — components: publisher ==
@@ -2059,7 +2100,7 @@ for (const d of diagrams) {
 
 // Coverage: mentioning a stage somewhere in the model is not enough, it has to
 // be drawn at every level it belongs to. These rules caught nothing before they
-// existed, which is how memory.mjs and Zep reached main on L2 only.
+// existed, which is how memory.mjs and its first cloud store reached main on L2 only.
 const isL1 = (d) => d.slug === 'c4-l1-context';
 const isL3 = (d) => d.slug.startsWith('c4-l3-');
 const placed = (pred) => new Set(diagrams.filter(pred).flatMap((d) => d.nodes));

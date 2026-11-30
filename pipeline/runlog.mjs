@@ -1,0 +1,256 @@
+// The run journal: what a build did, step by step, so an interrupted build can
+// resume on the same machine (build.mjs --resume) instead of starting over.
+//
+// out/<video>/run.json keeps every run (when, which options, how it ended) and
+// the latest state of every step: its inputs (a hash of its arguments, the
+// manifest's env, the files it was given and the previous step's outputs), the
+// files it wrote (found by what changed in the folders it works in, so no
+// stage has to declare them), how it ended and how often it ran. A step can be
+// skipped on resume when it finished, its inputs are the same and the files it
+// wrote are still as it left them. One step changing makes every step after it
+// in the chain run again, because their inputs include its outputs.
+//
+// out/<video>/run.lock stops a second build of the same video on this machine.
+// A lock whose process is gone is stale: the build it belonged to was
+// interrupted, and its running step is marked so.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const HASH_LIMIT = 8 * 1024 * 1024; // larger files (videos) are known by size and time
+const JOURNAL = 'run.json';
+const LOCK = 'run.lock';
+const KEEP_RUNS = 30;
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+// a file's signature: its content hash, or its size and time when it is large;
+// null when it is missing
+export function signature(file) {
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return null;
+  }
+  if (!st.isFile()) return null;
+  if (st.size > HASH_LIMIT) return `stat:${st.size}:${Math.round(st.mtimeMs)}`;
+  return sha(fs.readFileSync(file));
+}
+
+// the files under the watched places changed at or after `since` (ms);
+// a watch is a folder (recursive), { files } (just those files) or
+// { dir, prefix } (only that folder's files whose names start with prefix)
+export function changedSince(watch, since) {
+  const out = [];
+  const walk = (dir, prefix, deep) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (deep) walk(full, null, true);
+      } else if (e.isFile() && (!prefix || e.name.startsWith(prefix)) && e.name !== JOURNAL && e.name !== LOCK) {
+        if (fs.statSync(full).mtimeMs >= since) out.push(full);
+      }
+    }
+  };
+  for (const w of watch) {
+    if (typeof w === 'string') walk(w, null, true);
+    else if (w.files) {
+      for (const f of w.files) {
+        try {
+          if (fs.statSync(f).mtimeMs >= since) out.push(f);
+        } catch {}
+      }
+    } else walk(w.dir, w.prefix, false);
+  }
+  return [...new Set(out)].sort();
+}
+
+// is the process that holds a lock still running (on this machine)?
+export function alive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM'; // it exists, but is not ours to signal
+  }
+}
+
+// open (or start) the journal of a build folder
+export function openJournal(dir, { video, options = {}, now = () => new Date().toISOString(), pid = process.pid } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const jfile = path.join(dir, JOURNAL);
+  const lfile = path.join(dir, LOCK);
+  let j;
+  try {
+    j = JSON.parse(fs.readFileSync(jfile, 'utf8'));
+  } catch {
+    j = { video, runs: [], steps: {}, files: {} };
+  }
+  j.files ??= {};
+  const save = () => fs.writeFileSync(jfile, JSON.stringify(j, null, 2) + '\n');
+  let run = null;
+  let held = false;
+
+  const self = {
+    file: jfile,
+    get data() {
+      return j;
+    },
+    get run() {
+      return run;
+    },
+
+    // take the lock; a live holder refuses, a stale one marks its run interrupted
+    lock() {
+      let holder = null;
+      try {
+        holder = JSON.parse(fs.readFileSync(lfile, 'utf8'));
+      } catch {}
+      if (holder && holder.pid !== pid && alive(holder.pid)) {
+        throw new Error(`another build of ${video} is running (process ${holder.pid}, since ${holder.startedAt}); wait for it or stop it`);
+      }
+      const interrupted = [];
+      for (const r of j.runs) {
+        if (r.status === 'running') r.status = 'interrupted';
+      }
+      for (const [key, s] of Object.entries(j.steps)) {
+        if (s.status === 'running') {
+          s.status = 'interrupted';
+          interrupted.push(key);
+        }
+      }
+      fs.writeFileSync(lfile, JSON.stringify({ pid, startedAt: now() }) + '\n');
+      held = true;
+      const at = now();
+      run = { id: `${at.replace(/[:.]/g, '-')}-${pid}`, startedAt: at, status: 'running', options };
+      j.runs = [...j.runs, run].slice(-KEEP_RUNS);
+      save();
+      return { interrupted };
+    },
+
+    // a step's inputs: its arguments, env, the files it was given and the
+    // outputs of the step before it in its chain
+    inputsOf({ args = [], env = {}, files = [], after = null }) {
+      const given = [...new Set(files.filter((f) => typeof f === 'string' && path.isAbsolute(f)))].sort()
+        .map((f) => [path.basename(f), signature(f)]);
+      const prev = after ? j.steps[after]?.outputsHash ?? null : null;
+      const envSorted = Object.keys(env).sort().map((k) => [k, env[k]]);
+      return sha(JSON.stringify({ args, env: envSorted, given, prev }));
+    },
+
+    // may this step be skipped? (it finished, same inputs, its files intact)
+    canSkip(key, inputsHash) {
+      const s = j.steps[key];
+      if (!s || s.status !== 'done' || s.inputsHash !== inputsHash) return false;
+      for (const o of s.outputs ?? []) {
+        const owner = j.files[o.path]?.step;
+        // a file a later step rewrote only has to exist; this step's own must be unchanged
+        if (owner && owner !== key) {
+          if (!fs.existsSync(o.path)) return false;
+        } else if (signature(o.path) !== o.sig) return false;
+      }
+      return true;
+    },
+
+    skip(key) {
+      j.steps[key].skippedIn = run.id;
+      save();
+    },
+
+    start(key, { label, inputsHash, watch = [] }) {
+      const prev = j.steps[key];
+      j.steps[key] = {
+        label,
+        status: 'running',
+        runId: run.id,
+        attempt: (prev?.attempt ?? 0) + 1,
+        inputsHash,
+        startedAt: now(),
+        watch: watch.map((w) => (typeof w === 'string' ? w : { ...w })),
+        since: Date.now() - 1000, // file times can lag a little behind the clock
+      };
+      run.current = key;
+      save();
+    },
+
+    // record how the step ended and which files it wrote
+    finish(key, { ok, error } = {}) {
+      const s = j.steps[key];
+      // touched since the step began, and different from what the journal last
+      // knew of it: a file an earlier step just wrote is not this step's
+      s.outputs = changedSince(s.watch ?? [], s.since)
+        .map((p) => ({ path: p, sig: signature(p) }))
+        .filter((o) => o.sig !== j.files[o.path]?.sig || j.files[o.path]?.step === key);
+      for (const o of s.outputs) j.files[o.path] = { step: key, sig: o.sig };
+      s.outputsHash = sha(JSON.stringify(s.outputs.map((o) => [path.basename(o.path), o.sig])));
+      s.status = ok ? 'done' : 'failed';
+      if (error) s.error = String(error).slice(0, 500);
+      else delete s.error;
+      s.endedAt = now();
+      delete s.since;
+      delete run.current;
+      save();
+    },
+
+    // mark the running step interrupted (Ctrl+C) without recording outputs
+    interrupt() {
+      if (run?.current && j.steps[run.current]) j.steps[run.current].status = 'interrupted';
+      if (run) {
+        run.status = 'interrupted';
+        run.endedAt = now();
+        delete run.current;
+      }
+      save();
+      self.release();
+    },
+
+    end(status) {
+      if (run) {
+        run.status = status;
+        run.endedAt = now();
+        delete run.current;
+      }
+      save();
+      self.release();
+    },
+
+    release() {
+      if (!held) return;
+      try {
+        const holder = JSON.parse(fs.readFileSync(lfile, 'utf8'));
+        if (holder.pid === pid) fs.rmSync(lfile, { force: true });
+      } catch {}
+      held = false;
+    },
+  };
+  return self;
+}
+
+// the store records of a journal: each run, and each step as it last ran in a
+// run (keyed by that run, so the store keeps every run's steps as history)
+export function runRecords(j, { app, isPrivate = false, root }) {
+  const video = j.video;
+  const base = { app, video, private: isPrivate };
+  const rel = (p) => (root ? path.relative(root, p).split(path.sep).join('/') : p);
+  return [
+    ...j.runs.map((r) => ({ type: 'run', key: `${video}@${r.id}`, ...base, status: r.status, at: r.startedAt, data: { endedAt: r.endedAt, options: r.options } })),
+    ...Object.entries(j.steps).map(([key, s]) => ({
+      type: 'step',
+      key: `${video}@${s.runId}/${key}`,
+      ...base,
+      kind: s.label,
+      status: s.status,
+      at: s.startedAt,
+      data: { step: key, attempt: s.attempt, endedAt: s.endedAt, error: s.error, skippedIn: s.skippedIn, outputs: (s.outputs ?? []).map((o) => rel(o.path)) },
+    })),
+  ];
+}

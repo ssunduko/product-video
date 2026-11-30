@@ -79,7 +79,6 @@ problem. The README says what the stages are; this page says how to get a pass.
   scrolls the card out of view, so the hover lands outside the panel and the
   cursor drifts onto the page behind it. Size the hold
   to the line instead: a 6s hold after a 2.6s line failed qa as frozen.
-
 - **Clicks a few seconds apart zoom in and out at each one.** Clicks merge
   into one zoom only under 2.5s apart. On a panel driven step by step (tick,
   Stop, Resume 4-7s apart) the user saw the view go in and out repeatedly.
@@ -87,7 +86,6 @@ problem. The README says what the stages are; this page says how to get a pass.
   ~9s, so 7000 still failed in take 5; 9000 merged it). A zoom never spans a
   page open (`raw.mp4.opens.json`), so a wide gap cannot run a zoom into the
   next section. A re-render is enough (2026-11-08).
-
 - **A section card must come before its page, not before its line.** Once
   beats opened their page before speaking (to keep lines off loading screens),
   cards placed just before the first line let the next feature's screen show
@@ -106,7 +104,6 @@ problem. The README says what the stages are; this page says how to get a pass.
 - **Never speed up the hold that shows a beat's result.** A 3x `SPEEDS_MS`
   range over the 1s hold after Resume left 0.33s of the resumed state, and the
   card took the rest. End ranges where the result appears (2026-11-08).
-
 - **Replaced values can flash the real one on load.** The app re-sets an
   `<input>` (a contact's Phone field) on every render; a 150ms timer swap let
   the real number show for a few frames at three loads in take 5, which line
@@ -127,7 +124,6 @@ problem. The README says what the stages are; this page says how to get a pass.
   24s to draw (a wait's default limit is `observedMs`x3, at least 10s). Set
   `observedMs` from a timed load, and prefer hovering what the preview already
   shows over opening editors (2026-11-08).
-
 - **Speak only once everything in view has loaded,** not just the element the
   line is about. A page with several panels (header, tiles, a table below) needs
   a wait on the slowest panel, or the spinner shows under the narration.

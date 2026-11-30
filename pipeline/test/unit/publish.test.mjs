@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { readDestinations, youtubeMeta, channelMatches, chapters, timestamp, thumbnailPath } from '../../publish.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'memory/destinations.json'), 'utf8'));
+const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/destinations.json'), 'utf8'));
 
 test('destinations come from generic variables, each with its kind', () => {
   const d = readDestinations({ PUBLISH_DEST: 'https://drive.google.com/drive/u/0/folders/abc_123', PUBLISH_YOUTUBE_CHANNEL: 'https://www.youtube.com/@Acme.Videos/videos' }, conf);

@@ -2,12 +2,22 @@
 // each on qa.mjs, join them, gate the result.
 //
 //   node build.mjs ../videos/<name>.json [--only <part>] [--no-record] [--no-gate]
-//                                         [--join-only]
+//                                         [--join-only] [--resume]
 //
 //   --only <part>   rebuild just that part (others are reused from their folders)
 //   --no-record     re-render from the frames already recorded (no Chrome)
 //   --no-gate       keep going when qa.mjs fails (the failures are still reported)
 //   --join-only     skip the parts, just re-join and re-check
+//   --resume        skip every step that already finished with the same inputs
+//                   and whose files are as it left them (after an interrupted or
+//                   failed build); the rest run as usual
+//
+// Every build keeps a journal, out/<name>/run.json (runlog.mjs), and holds
+// out/<name>/run.lock while it runs, so two builds of one video cannot overlap.
+// After each step the journal is mirrored to the shared memory store
+// (memory.mjs run sync), so anyone can see what is running or was interrupted.
+// Settings read from .env are not part of a step's inputs: after changing one,
+// build without --resume.
 //
 // Manifest (videos/<name>.json):
 //   {
@@ -48,6 +58,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_OUT } from './paths.mjs';
 import { staleSources, recordVideo, qaCounts } from './memory.mjs';
 import { INSERTED } from './inserts.mjs';
+import { openJournal } from './runlog.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -60,7 +71,7 @@ const FFPROBE =
 
 // ---- args ----
 const argv = process.argv.slice(2);
-const opt = { record: true, gate: true, joinOnly: false, only: null };
+const opt = { record: true, gate: true, joinOnly: false, only: null, resume: false };
 let building = false; // set once parts start: from then on fail() records the video's state
 let manifestArg = null;
 for (let i = 0; i < argv.length; i++) {
@@ -69,10 +80,11 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--no-record') opt.record = false;
   else if (a === '--no-gate') opt.gate = false;
   else if (a === '--join-only') opt.joinOnly = true;
+  else if (a === '--resume') opt.resume = true;
   else if (!manifestArg) manifestArg = a;
   else fail(`unexpected argument ${a}`);
 }
-if (!manifestArg) fail('usage: node build.mjs ../videos/<name>.json [--only <part>] [--no-record] [--no-gate] [--join-only]');
+if (!manifestArg) fail('usage: node build.mjs ../videos/<name>.json [--only <part>] [--no-record] [--no-gate] [--join-only] [--resume]');
 
 const manifestPath = path.resolve(manifestArg);
 const M = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -86,13 +98,42 @@ const XF = M.crossfadeS ?? 0.75;
 const LEAD = M.leadS ?? 0.6;
 const TAIL = M.tailS ?? 1.6;
 
+let journal = null; // the run journal, once the build holds its lock
+
 function fail(msg, outcome = 'failed') {
   console.error(`build: ${msg}`);
   if (building) recordState({ outcome, message: msg });
+  if (journal) {
+    journal.end(outcome);
+    mirrorRun();
+    if (building) console.error(`build: the finished steps are kept; rerun with --resume to continue from the first that did not finish`);
+  }
   process.exit(1);
 }
 
-// ---- video state: every way a build ends is recorded in memory/ and Zep ----
+// the journal -> the shared memory store (quiet when none is configured)
+function mirrorRun() {
+  spawnSync(process.execPath, ['memory.mjs', 'run', 'sync', M.name], { cwd: HERE, stdio: 'inherit', timeout: 60000 });
+}
+
+// one step through the journal: skipped on --resume when it already finished
+// with the same inputs and its files are intact; otherwise run and recorded.
+// watch = where its files land; after = the step whose outputs it builds on
+function step(key, label, args, env, { watch, after = null, files = [] }) {
+  const inputsHash = journal.inputsOf({ args, env, files: [...files, ...args.filter((a) => path.isAbsolute(a))], after });
+  if (opt.resume && journal.canSkip(key, inputsHash)) {
+    console.log(`\n--- ${label}: finished in an earlier run with the same inputs, skipped`);
+    journal.skip(key);
+    return 0;
+  }
+  journal.start(key, { label, inputsHash, watch });
+  const code = run(label, args, env);
+  journal.finish(key, { ok: code === 0, error: code === 0 ? undefined : `exit code ${code}` });
+  mirrorRun();
+  return code;
+}
+
+// ---- video state: every way a build ends is recorded in memory/ and the shared store ----
 // (memory/features/<app>/<name>.state.json; the video page's status is generated from it)
 function partCounts() {
   return M.parts.map((p) => ({ part: p.name, ...(qaCounts(path.join(BUILD, p.name, 'qa', 'qa.json')) ?? { qa: 'not run' }) }));
@@ -140,6 +181,28 @@ for (const s of staleSources()) {
   console.warn(`memory: ${s.app} features ${s.lastSyncAt ? `last synced ${s.lastSyncAt}` : 'never synced'} - run the memory agent to pick up changes`);
 }
 
+// ---- the run journal: one build of a video at a time; an earlier build that
+// was cut off is marked interrupted ----
+journal = openJournal(BUILD, { video: M.name, options: { ...opt } });
+try {
+  const { interrupted } = journal.lock();
+  if (interrupted.length) {
+    console.warn(`build: the last build of ${M.name} was interrupted during ${interrupted.join(', ')}` +
+      (opt.resume ? '; resuming from the first step that did not finish' : '; rerun with --resume to skip the steps that finished'));
+  }
+} catch (e) {
+  const msg = e.message;
+  journal = null; // not ours: leave the other build's journal and lock alone
+  fail(msg);
+}
+process.on('SIGINT', () => {
+  console.error('\nbuild: interrupted; rerun with --resume to continue from the step that did not finish');
+  journal.interrupt();
+  mirrorRun();
+  process.exit(130);
+});
+process.on('exit', () => journal?.release());
+
 // ---- parts ----
 building = true;
 const results = [];
@@ -169,11 +232,14 @@ for (const [i, part] of M.parts.entries()) {
       ...(cards.length ? [['cards', ['cards.mjs', path.join(dir, 'explainer.mp4'), '-o', deliverable, '--no-sections', ...cards]]] : []),
     ];
     if (!cards.length && fs.existsSync(deliverable)) fs.rmSync(deliverable); // no cards now: an old carded file must not win
+    let after = null;
     for (const [label, args] of steps) {
-      if (run(`${part.name} ${label}`, args, env) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}`);
+      const key = `${part.name}/${label}`;
+      if (step(key, `${part.name} ${label}`, args, env, { watch: [dir], after }) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name} (or --resume)`);
+      after = key;
     }
     const file = cards.length ? deliverable : fallback;
-    const qa = run(`${part.name} qa`, ['qa.mjs', '--video', file, '--cues', 'none', '--frames', path.join(dir, 'qa')], env);
+    const qa = step(`${part.name}/qa`, `${part.name} qa`, ['qa.mjs', '--video', file, '--cues', 'none', '--frames', path.join(dir, 'qa')], env, { watch: [path.join(dir, 'qa')], after });
     if (qa !== 0 && opt.gate) {
       fail(`part "${part.name}" failed the quality gate. Report: ${path.relative(ROOT, path.join(dir, 'qa', 'qa.json'))}. ` +
         'Fix the script or the shots and rerun with --only ' + part.name, 'qa-fail');
@@ -197,10 +263,15 @@ for (const [i, part] of M.parts.entries()) {
       ['cards', ['cards.mjs', '--script', script]],
       ...(part.inserts?.length ? [['inserts', ['inserts.mjs', '--spec', JSON.stringify(part.inserts)]]] : []),
     ];
+    // a take recorded against the live app cannot resume halfway: an unfinished
+    // record step runs again from the start
+    let after = null;
     for (const [label, args] of steps) {
-      if (run(`${part.name} ${label}`, args, env) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}${label === 'record' ? '' : ' --no-record'}`);
+      const key = `${part.name}/${label}`;
+      if (step(key, `${part.name} ${label}`, args, env, { watch: [dir], after }) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}${label === 'record' ? '' : ' --no-record'} (or --resume)`);
+      after = key;
     }
-    const qa = run(`${part.name} qa`, ['qa.mjs', '--frames', path.join(dir, 'qa')], env);
+    const qa = step(`${part.name}/qa`, `${part.name} qa`, ['qa.mjs', '--frames', path.join(dir, 'qa')], env, { watch: [path.join(dir, 'qa')], after });
     if (qa !== 0 && opt.gate) {
       fail(`part "${part.name}" failed the quality gate. Report: ${path.relative(ROOT, path.join(dir, 'qa', 'qa.json'))}. ` +
         'Fix the trace, regenerate the script, and rerun with --only ' + part.name, 'qa-fail');
@@ -246,21 +317,36 @@ filter += `;[${vLast}]format=yuv420p[v]`;
 
 console.log(`\n===== join ${results.length} part(s) -> ${path.relative(ROOT, OUTPUT)}`);
 for (const r of results) console.log(`  ${r.part.padEnd(12)} ${r.startS.toFixed(2)}s .. ${r.endS.toFixed(2)}s  (qa: ${r.qa})`);
-const j = spawnSync(FFMPEG, ['-y', '-v', 'error', ...inputs, '-filter_complex', filter,
+const joinArgs = ['-y', '-v', 'error', ...inputs, '-filter_complex', filter,
   '-map', '[v]', '-map', `[${aLast}]`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-r', '60',
-  '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', OUTPUT], { stdio: 'inherit' });
-if (j.status !== 0) fail('ffmpeg join failed');
+  '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', OUTPUT];
+const joinHash = journal.inputsOf({ args: joinArgs, files: results.map((r) => r.file) });
+// music.mjs mixes into the output in place, so music that must run again needs
+// a fresh join under it (or the old bed would be mixed twice)
+const musicArgs = M.music ? ['music.mjs', '--video', OUTPUT, '--spec', JSON.stringify(M.music)] : null;
+const musicKeeps = !musicArgs || journal.canSkip('music', journal.inputsOf({ args: musicArgs, env: M.env ?? {}, after: 'join' }));
+if (opt.resume && musicKeeps && journal.canSkip('join', joinHash)) {
+  console.log('--- join: finished in an earlier run with the same parts, skipped');
+  journal.skip('join');
+} else {
+  journal.start('join', { label: 'join', inputsHash: joinHash, watch: [{ files: [OUTPUT] }] });
+  const j = spawnSync(FFMPEG, joinArgs, { stdio: 'inherit' });
+  journal.finish('join', { ok: j.status === 0, error: j.status === 0 ? undefined : `ffmpeg exit code ${j.status}` });
+  mirrorRun();
+  if (j.status !== 0) fail('ffmpeg join failed');
+}
 
 // ---- background music under the joined video (optional) ----
-if (M.music) {
-  if (run('music', ['music.mjs', '--video', OUTPUT, '--spec', JSON.stringify(M.music)], M.env ?? {}) !== 0) fail('music failed');
+if (musicArgs) {
+  const bed = path.join(path.dirname(OUTPUT), 'music', `${path.basename(OUTPUT, '.mp4')}.bed.wav`);
+  if (step('music', 'music', musicArgs, M.env ?? {}, { watch: [{ files: [OUTPUT, bed] }], after: 'join' }) !== 0) fail('music failed');
 }
 
 // ---- gate the joined video ----
 const joinedQa = path.join(BUILD, 'qa-joined');
-const q = run('joined qa', ['qa.mjs', '--video', OUTPUT, '--cues', 'none',
+const q = step('joined-qa', 'joined qa', ['qa.mjs', '--video', OUTPUT, '--cues', 'none',
   '--intro-s', String(results[0].introS), '--outro-s', String(results[results.length - 1].outroS),
-  '--frames', joinedQa]);
+  '--frames', joinedQa], {}, { watch: [joinedQa], after: musicArgs ? 'music' : 'join' });
 
 const report = {
   name: M.name,
@@ -280,6 +366,8 @@ recordState({
   joined: qaCounts(path.join(joinedQa, 'qa.json')),
   message: q === 0 ? undefined : 'the joined video failed the quality gate',
 });
+journal.end(q === 0 ? 'built' : 'qa-fail');
+mirrorRun();
 console.log(`\n${report.joinedQa === 'PASS' ? 'BUILT' : 'BUILT, BUT FAILED QA'}: ${path.relative(ROOT, OUTPUT)}  (${durationS.toFixed(1)}s)`);
 console.log('Next: the video-qa agent for the visual review of each part and the join.');
 process.exit(q === 0 || !opt.gate ? 0 : 1);
