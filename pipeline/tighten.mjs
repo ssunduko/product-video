@@ -243,20 +243,45 @@ function subtract(runs, blocks) {
   return out;
 }
 
+// ---- protect typing and streaming text ----
+// Slow typing and a streamed answer change the picture so little that the
+// freeze detector calls them frozen, and with no voice over them they pass as
+// dead. A seam's crossfade there blends two versions of the text: ghost text,
+// in five takes. assemble.mjs writes where they are (<take>.activity.json, on
+// this same clock); a seam stays a crossfade clear of them, like a zoom.
+function activityWindows() {
+  const dir = path.dirname(src);
+  let take = null;
+  try {
+    const project = JSON.parse(fs.readFileSync(projectFile(), 'utf8').replace(/^﻿/, ''));
+    take = path.join(dir, `${path.basename(project.videoPath)}.activity.json`);
+  } catch {
+    // no project: look for the take beside the source
+  }
+  const file = [take, path.join(dir, 'cut.mp4.activity.json'), path.join(dir, 'raw.mp4.activity.json')].find((f) => f && fs.existsSync(f));
+  if (!file) return [];
+  const pad = opts.xfade + 0.35;
+  return JSON.parse(fs.readFileSync(file, 'utf8')).map((r) => [r.atMs / 1000 - pad, r.endMs / 1000 + pad, r.kind]);
+}
+
 const zooms = zoomWindows();
+const activity = activityWindows();
 const beforeZoomGuard = merged.length;
-merged = subtract(merged, zooms).filter(([a, b]) => b - a >= opts.min);
+merged = subtract(merged, [...zooms, ...activity]).filter(([a, b]) => b - a >= opts.min);
 
 console.log(`${path.basename(src)}: ${duration.toFixed(1)}s`);
 console.log(
   `  ${freezes.length} frozen run(s), ${silences.length} silent run(s) ` +
     `-> ${beforeZoomGuard} dead run(s) over ${opts.min}s`,
 );
-if (zooms.length) {
-  console.log(
-    `  ${zooms.length} zoom move(s) protected` +
-      (merged.length !== beforeZoomGuard ? ` -> ${merged.length} dead run(s) left` : ''),
-  );
+if (zooms.length || activity.length) {
+  const typed = activity.filter((a) => a[2] === 'typing').length;
+  const what = [
+    zooms.length && `${zooms.length} zoom move(s)`,
+    typed && `${typed} typing stretch(es)`,
+    activity.length - typed && `${activity.length - typed} streaming answer(s)`,
+  ].filter(Boolean).join(', ');
+  console.log(`  ${what} protected` + (merged.length !== beforeZoomGuard ? ` -> ${merged.length} dead run(s) left` : ''));
 }
 
 if (!merged.length) {
@@ -280,6 +305,11 @@ if (!merged.length) {
 // above can call it.
 function writeTimeMap(segments) {
   fs.writeFileSync(`${dst}.timemap.json`, JSON.stringify({ source: path.basename(src), segments }, null, 2) + '\n');
+  // The cut list, for review: a seam (a crossfade) at every segment boundary,
+  // on the source's clock and this output's. cards.mjs adds where each lands in
+  // the carded video (cards/seams.json), so nobody reads seams from a build log.
+  const seams = segments.slice(1).map((s) => ({ sourceS: s.from, atS: s.outStart }));
+  fs.writeFileSync(`${dst}.seams.json`, JSON.stringify({ source: path.basename(src), crossfadeS: opts.xfade, seams }, null, 2) + '\n');
 }
 
 // ---- turn dead runs into a segment plan ----
@@ -388,6 +418,11 @@ for (let i = 1; i < plan.length; i++) {
       problems.push(`seam at ${t.toFixed(1)}s crossfades over the zoom move at ${za.toFixed(1)}s`);
     }
   }
+  for (const [aa, ab, kind] of activity) {
+    if (win[0] < ab && win[1] > aa) {
+      problems.push(`seam at ${t.toFixed(1)}s crossfades over ${kind} text at ${aa.toFixed(1)}s`);
+    }
+  }
 }
 
 if (problems.length) {
@@ -401,7 +436,7 @@ if (problems.length) {
   process.exit(1);
 }
 
-console.log(`  placement check: ${plan.length - 1} seam(s), all clear of speech and zooms`);
+console.log(`  placement check: ${plan.length - 1} seam(s), all clear of speech, zooms and changing text`);
 
 if (dryRun) {
   console.log('\ndry run — nothing written.');

@@ -1342,24 +1342,27 @@ const tIntersect = mk(pkgTighten, 'component', 'Dead-run intersector', 'tighten.
   'Dead means frozen AND silent. Either signal alone is wrong: a frozen screen under a narration ' +
   'line is the shot that line is playing over, and silence over a moving screen is a stretch that ' +
   'needs narrating, not cutting. Touching runs are merged so two detections do not become two seams.');
-const tZoomGuard = mk(pkgTighten, 'component', 'Zoom guard', 'tighten.mjs + {take}.recordly',
+const tZoomGuard = mk(pkgTighten, 'component', 'Zoom and text guard', 'tighten.mjs + {take}.recordly + {take}.activity.json',
   'Zoom windows are subtracted from the dead runs outright. A dead run butts right up against a ' +
   'zoom, because the zoom is triggered by a click and the screen goes still immediately after it, ' +
-  'so a seam there dissolves the move and turns it into a snap.');
+  'so a seam there dissolves the move and turns it into a snap. Typing and streamed answers are ' +
+  'subtracted too: a crossfade over slowly changing text leaves ghost text.');
 const tPlanner = mk(pkgTighten, 'component', 'Segment planner', 'tighten.mjs',
   'Live stretches at 1x, dead ones at up to speed, never leaving less than keep of screen time. A ' +
   'run too short to hold a seam at each end, or one saving under 0.8s, is left alone: a seam is ' +
   'never free, and shaving 0.2s off a pause does not pay for one.');
 const tCheck = mk(pkgTighten, 'component', 'Placement check', 'tighten.mjs',
-  'Re-verifies every seam against the detected silence and the zoom list, and refuses to write if ' +
-  'one is over either. Not belt and braces: a seam on a run edge fades a narration line up from ' +
+  'Re-verifies every seam against the detected silence, the zoom list and the changing text, and ' +
+  'refuses to write if one is over any of them. Not belt and braces: a seam on a run edge fades a narration line up from ' +
   'nothing, and nothing catches that except watching the video.');
 const tRender = mk(pkgTighten, 'component', 'Renderer', 'ffmpeg xfade + acrossfade',
   'Each segment is trimmed and retimed, then dissolved into the next over a fade long enough to ' +
   'see. atempo only ever stretches silence, so the narration itself is never pitched or hurried.');
 const tTimeMap = mk(pkgTighten, 'component', 'Time map', 'tighten.mjs + timemap.mjs',
   'Writes final-narrated-tight.mp4.timemap.json: each kept segment with its speed and where it ' +
-  'starts in the output. Stages after tighten that place something at a moment of the take read ' +
+  'starts in the output, and the seams (.seams.json, the cut list for review). assemble and cards ' +
+  'write the same kind of map, so timemap.mjs can take a time read off a finished video back to the ' +
+  'capture clock SPEEDS_MS is written on. Stages after tighten that place something at a moment of the take read ' +
   'it through timemap.mjs; the card renderer puts each section card where its beat opens its page (leadAtMs) once the previous line has ended, resumes the take when that open finished (leadEndMs), else cuts just before its beat line.');
 
 const dL3tighten = diagram(pkgTighten, 'c4-l3-tightener',

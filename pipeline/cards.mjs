@@ -785,6 +785,13 @@ let aPrev = '[a0]';
 let running = inputs[0].seconds;
 const spans = [];
 if (inputs[0].kind === 'section') spans.push({ headline: inputs[0].headline, start: 0, end: inputs[0].seconds });
+// where each piece of the source video lands in the output (timemap.mjs)
+const bodySegments = [];
+const bodySeg = (input, outStart) => {
+  const from = input.ss ?? 0;
+  bodySegments.push({ from, to: Math.round((from + input.seconds) * 1000) / 1000, speed: 1, outStart: Math.round(outStart * 1000) / 1000 });
+};
+if (inputs[0].kind === 'body') bodySeg(inputs[0], 0);
 
 for (let i = 1; i < n; i++) {
   const d = Math.max(0.06, Math.min(inputs[i].xf, running * 0.5, inputs[i].seconds * 0.5));
@@ -799,6 +806,7 @@ for (let i = 1; i < n; i++) {
   if (inputs[i].kind === 'section') {
     spans.push({ headline: inputs[i].headline, start: Math.round(offset * 1000) / 1000, end: Math.round((offset + inputs[i].seconds) * 1000) / 1000 });
   }
+  if (inputs[i].kind === 'body') bodySeg(inputs[i], offset);
 
   running = running + inputs[i].seconds - d;
   vPrev = vOut;
@@ -822,6 +830,18 @@ ff([
 
 console.log(`\n${dst}`);
 fs.writeFileSync(path.join(tmp, 'sections.json'), JSON.stringify({ video: path.basename(dst), spans }, null, 2) + '\n');
+// source time -> carded time, in the timemap.mjs format (cards and dissolves
+// fall between the segments)
+fs.writeFileSync(`${dst}.timemap.json`, JSON.stringify({ source: path.basename(src), segments: bodySegments }, null, 2) + '\n');
+// tighten's seams on this video's clock, for review: where to look for ghost
+// text (a seam inside a card or a dissolve has no take behind it to check)
+if (fs.existsSync(`${src}.seams.json`)) {
+  const { seams = [], crossfadeS } = JSON.parse(fs.readFileSync(`${src}.seams.json`, 'utf8'));
+  const carded = { segments: bodySegments };
+  const inTake = (t) => bodySegments.some((s) => t >= s.from && t < s.to);
+  const out = seams.filter((sm) => inTake(sm.atS)).map((sm) => ({ ...sm, videoS: Math.round(mapTime(carded, sm.atS) * 1000) / 1000 }));
+  fs.writeFileSync(path.join(tmp, 'seams.json'), JSON.stringify({ video: path.basename(dst), crossfadeS, seams: out }, null, 2) + '\n');
+}
 
 console.log(
   `  ${n} segments, ${n - 1} crossfade(s)` +
