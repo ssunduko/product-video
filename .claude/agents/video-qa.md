@@ -112,10 +112,12 @@ is a blurred value.
 
 5. **Check what qa.mjs cannot see.**
    - **Ghost text.** Tighten seams crossfade, and frames blended by a speed-up
-     leave faded or doubled text. Get the seams from the build log's tighten
-     plan, or by running `node tighten.mjs <final-narrated.mp4> --dry-run` (it
-     writes nothing; pass the build's `--min` if it set one). Take the
-     manifest's `SPEEDS_MS` ranges too, extract a frame either side of
+     leave faded or doubled text. The seams are in the part's
+     `cards/seams.json`, on the carded video's clock (`videoS`); for a take
+     built before that file existed, run `node tighten.mjs <final-narrated.mp4>
+     --dry-run` (it writes nothing; pass the build's `--min` if it set one).
+     Take the manifest's `SPEEDS_MS` ranges too (they are on the capture clock:
+     `node timemap.mjs <video> <time>` maps a time back), extract a frame either side of
      each seam and in each range, and look for text ahead of the cursor or
      doubled. Any is a FAIL.
    - **Picture behind the voice.** qa.mjs's sync check compares the audio with

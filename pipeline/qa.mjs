@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { loadTarget } from './target.mjs';
 import { cachedLineSeconds } from './tts.mjs';
 import { silentGuardsInTake } from './script.mjs';
+import { lineOnset } from './timemap.mjs';
 import { OUT, projectPath as projectFile } from './paths.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -242,7 +243,10 @@ if (cues.length) {
     // speech starts wherever a silence ends, plus at 0 if the track opens on speech
     const onsets = quiet.map((q) => q.end).filter((t) => t != null);
     if (!quiet.length || quiet[0].start > 0.05) onsets.unshift(0);
+    // the short pauses between lines that run together (timemap.mjs lineOnset)
+    const fineOnsets = silences(narrated, 0.05).map((q) => q.end).filter((t) => t != null);
 
+    const found = []; // each line's onset, for the next line's inference
     lines.forEach((c, i) => {
       const at = c.atMs / 1000;
       const prev = lines[i - 1];
@@ -253,11 +257,15 @@ if (cues.length) {
       if (c.durS && at + c.durS > narratedS + 0.2) {
         add('sync', 'FAIL', at, `"${c.text}" runs ${(at + c.durS - narratedS).toFixed(1)}s past the end of the video`);
       }
-      const onset = onsets.find((t) => t >= at - 0.15 && t <= at + SYNC_SEARCH_MS / 1000);
-      if (onset == null) {
+      const hit = lineOnset(at, {
+        onsets, fineOnsets, searchS: SYNC_SEARCH_MS / 1000,
+        prev: prev ? { atS: prev.atMs / 1000, onset: found[i - 1] ?? null, durS: prev.durS } : null,
+      });
+      found[i] = hit?.t ?? null;
+      if (hit == null) {
         add('sync', 'FAIL', at, `no speech starts within ${SYNC_SEARCH_MS}ms of the cue for "${c.text}"`);
-      } else if (Math.abs(onset - at) * 1000 > SYNC_TOLERANCE_MS) {
-        add('sync', 'FAIL', at, `"${c.text}" starts ${Math.round((onset - at) * 1000)}ms off its cue`);
+      } else if (Math.abs(hit.t - at) * 1000 > SYNC_TOLERANCE_MS) {
+        add('sync', 'FAIL', at, `"${c.text}" starts ${Math.round((hit.t - at) * 1000)}ms off its cue (start found ${hit.how})`);
       }
     });
   } else {

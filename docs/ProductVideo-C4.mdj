@@ -59308,11 +59308,11 @@
               "_parent": {
                 "$ref": "c4-pkg-2793"
               },
-              "name": "Zoom guard",
+              "name": "Zoom and text guard",
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: tighten.mjs + {take}.recordly\n\nZoom windows are subtracted from the dead runs outright. A dead run butts right up against a zoom, because the zoom is triggered by a click and the screen goes still immediately after it, so a seam there dissolves the move and turns it into a snap."
+              "documentation": "Technology: tighten.mjs + {take}.recordly + {take}.activity.json\n\nZoom windows are subtracted from the dead runs outright. A dead run butts right up against a zoom, because the zoom is triggered by a click and the screen goes still immediately after it, so a seam there dissolves the move and turns it into a snap. Typing and streamed answers are subtracted too: a crossfade over slowly changing text leaves ghost text."
             },
             {
               "_type": "UMLClass",
@@ -59336,7 +59336,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: tighten.mjs\n\nRe-verifies every seam against the detected silence and the zoom list, and refuses to write if one is over either. Not belt and braces: a seam on a run edge fades a narration line up from nothing, and nothing catches that except watching the video."
+              "documentation": "Technology: tighten.mjs\n\nRe-verifies every seam against the detected silence, the zoom list and the changing text, and refuses to write if one is over any of them. Not belt and braces: a seam on a run edge fades a narration line up from nothing, and nothing catches that except watching the video."
             },
             {
               "_type": "UMLClass",
@@ -59360,7 +59360,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: tighten.mjs + timemap.mjs\n\nWrites final-narrated-tight.mp4.timemap.json: each kept segment with its speed and where it starts in the output. Stages after tighten that place something at a moment of the take read it through timemap.mjs; the card renderer puts each section card where its beat opens its page (leadAtMs) once the previous line has ended, resumes the take when that open finished (leadEndMs), else cuts just before its beat line."
+              "documentation": "Technology: tighten.mjs + timemap.mjs\n\nWrites final-narrated-tight.mp4.timemap.json: each kept segment with its speed and where it starts in the output, and the seams (.seams.json, the cut list for review). assemble and cards write the same kind of map, so timemap.mjs can take a time read off a finished video back to the capture clock SPEEDS_MS is written on. Stages after tighten that place something at a moment of the take read it through timemap.mjs; the card renderer puts each section card where its beat opens its page (leadAtMs) once the previous line has ended, resumes the take when that open finished (leadEndMs), else cuts just before its beat line."
             },
             {
               "_type": "UMLClassDiagram",
@@ -60043,7 +60043,7 @@
                           "top": 215,
                           "width": 210,
                           "height": 13,
-                          "text": "«component: tighten.mjs + {take}.recordly»",
+                          "text": "«component: tighten.mjs + {take}.recordly + {take}.activity.json»",
                           "horizontalAlignment": 2,
                           "verticalAlignment": 5
                         },
@@ -60062,7 +60062,7 @@
                           "top": 230,
                           "width": 210,
                           "height": 13,
-                          "text": "Zoom guard",
+                          "text": "Zoom and text guard",
                           "horizontalAlignment": 2,
                           "verticalAlignment": 5
                         },

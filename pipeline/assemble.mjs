@@ -306,6 +306,45 @@ fs.writeFileSync(`${raw}.opens.json`, JSON.stringify(
 
 fs.writeFileSync(`${raw}.narration.json`, JSON.stringify(cues, null, 1));
 
+// Where text changes slowly on screen, on the take's clock, for tighten.mjs: a
+// seam's crossfade there blends two versions of the text into ghost text (five
+// takes had it). Typing is every `type` the driver logged; streaming is a
+// `wait ... gone` that starts within STREAM_AFTER_TYPE_MS of typing ending: the
+// answer to a request just typed (a spinner wait elsewhere may still be cut).
+const STREAM_AFTER_TYPE_MS = 3000;
+{
+  const typing = targets.filter((t) => t.kind === 'type' && t.end != null);
+  const streaming = waits.filter((w) => w.kind === 'waitGone' && typing.some((t) => w.start >= t.end - 500 && w.start - t.end <= STREAM_AFTER_TYPE_MS));
+  const onClock = (kind, a, b) => {
+    const atMs = onTake(a);
+    const endMs = onTake(b);
+    return atMs != null && endMs != null && endMs > atMs ? { kind, atMs, endMs } : null;
+  };
+  fs.writeFileSync(`${raw}.activity.json`, JSON.stringify([
+    ...typing.map((t) => onClock('typing', t.start, t.end)),
+    ...streaming.map((w) => onClock('streaming', w.start, w.end)),
+  ].filter(Boolean).sort((x, y) => x.atMs - y.atMs), null, 1));
+}
+
+// Capture time -> take time, in the timemap.mjs format: the stretches of the
+// capture this take kept, each at its speed and where it starts in the take.
+// CUTS_MS and SPEEDS_MS are written on the capture clock (ms from the first
+// frame), so a time read off a finished video maps back to them through here.
+{
+  const endMs = (allFrames[allFrames.length - 1].ts - t0) * 1000;
+  const marks = [...new Set([0, endMs, ...CUTS.flat(), ...SPEEDS.flatMap(([a, b]) => [a, b])])]
+    .filter((m) => m >= 0 && m <= endMs)
+    .sort((x, y) => x - y);
+  const segments = [];
+  for (let i = 0; i + 1 < marks.length; i++) {
+    const [a, b] = [marks[i], marks[i + 1]];
+    if (inCut((a + b) / 2)) continue;
+    const speed = SPEEDS.find(([x, y]) => (a + b) / 2 >= x && (a + b) / 2 < y)?.[2] ?? 1;
+    segments.push({ from: a / 1000, to: b / 1000, speed, outStart: Math.round(warp(a)) / 1000 });
+  }
+  fs.writeFileSync(`${raw}.timemap.json`, JSON.stringify({ source: 'capture', segments }, null, 2));
+}
+
 // Popup checks (`if ... appears`) on the take's clock, for qa.mjs: one that
 // waited its whole timeout for a popup that never showed, with nothing said
 // over it, is a silent stretch the script can avoid. waitedMs is the real wait;

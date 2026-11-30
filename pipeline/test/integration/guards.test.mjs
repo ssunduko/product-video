@@ -188,6 +188,67 @@ describe('qa.mjs names a popup check that waited in silence', { skip: !hasFfmpeg
   });
 });
 
+describe('qa.mjs finds where lines that run together start', { skip: !hasFfmpeg && 'ffmpeg not installed' }, () => {
+  test('lines after a short pause or none are in sync; a late line still fails', () => {
+    const dir = tempDir('qa-sync');
+    const cache = path.join(dir, 'tts');
+    fs.mkdirSync(cache);
+    const voice = { name: 'elevenlabs', voice: 'test-voice' };
+    const lines = [['Line A.', 1.0, 2.0], ['Line B.', 3.1, 1.9], ['Line C.', 5.0, 1.5], ['Line D.', 8.0, 1.0]];
+    for (const [text, , len] of lines) {
+      ff(['-f', 'lavfi', '-i', `sine=f=440:d=${len}`, '-c:a', 'libmp3lame', '-q:a', '4', path.join(cache, `${clipKey(voice, spokenForm(text))}.mp3`)]);
+    }
+    // A 1-3s; B after a 0.1s pause, 3.1-5s; C straight after B, 5-6.5s; D 0.6s late, 8.6-9.6s
+    const speech = 'between(t,1,3)+between(t,3.1,5)+gt(t,5)*lt(t,6.5)+between(t,8.6,9.6)';
+    const narrated = path.join(dir, 'final-narrated.mp4');
+    ff(['-f', 'lavfi', '-i', 'color=c=gray:s=320x180:r=25:d=11', '-f', 'lavfi', '-i', `aevalsrc='0.5*sin(2*PI*440*t)*(${speech})':s=44100:d=11`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', narrated]);
+    const cues = path.join(dir, 'raw.mp4.narration.json');
+    fs.writeFileSync(cues, JSON.stringify(lines.map(([text, at]) => ({ atMs: at * 1000, text }))));
+    runStage('qa.mjs', ['--video', narrated, '--narrated', narrated, '--cues', cues, '--frames', path.join(dir, 'qa'), '--no-frames'],
+      { DEMO_OUT: path.join(dir, 'out'), ELEVENLABS_API_KEY: 'test-key', DEMO_TTS: 'elevenlabs', DEMO_TTS_VOICE: 'test-voice', TTS_CACHE_DIR: cache });
+    const sync = JSON.parse(fs.readFileSync(path.join(dir, 'qa', 'qa.json'), 'utf8')).findings.filter((f) => f.check === 'sync');
+    assert.equal(sync.length, 1, JSON.stringify(sync));
+    assert.match(sync[0].message, /"Line D\." starts 6\d\dms off its cue \(start found after a pause\)/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('tighten keeps seams off typing, and the clocks map back', { skip: !hasFfmpeg && 'ffmpeg not installed' }, () => {
+  test('tighten -> cards -> timemap.mjs: seams clear of typing, on every clock', () => {
+    const dir = tempDir('tight-chain');
+    // a still take: speech 0-4s and 13-14s, silent between; typing 3-6s
+    ff(['-f', 'lavfi', '-i', 'color=c=gray:s=1920x1080:r=25:d=14', '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*440*t)*(lt(t,4)+gt(t,13))':s=44100:d=14",
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', path.join(dir, 'final-narrated.mp4')]);
+    fs.writeFileSync(path.join(dir, 'raw.mp4.activity.json'), JSON.stringify([{ kind: 'typing', atMs: 3000, endMs: 6000 }]));
+    fs.writeFileSync(path.join(dir, 'raw.mp4.timemap.json'), JSON.stringify({ source: 'capture', segments: [{ from: 0, to: 20, speed: 1, outStart: 0 }] }));
+
+    const t = runStage('tighten.mjs', [], { DEMO_OUT: dir });
+    assert.equal(t.code, 0, t.out);
+    assert.match(t.out, /1 typing stretch\(es\) protected/);
+    const { seams } = JSON.parse(fs.readFileSync(path.join(dir, 'final-narrated-tight.mp4.seams.json'), 'utf8'));
+    assert.ok(seams.length >= 1, t.out);
+    for (const s of seams) assert.ok(s.sourceS > 6.5, `a seam at ${s.sourceS}s is over the typing (3-6s)`);
+
+    const script = path.join(dir, 's.demo');
+    fs.writeFileSync(script, 'name: chain\nintro: Chain | test\n\nbeat A\n  hold 1s\n');
+    const c = runStage('cards.mjs', [path.join(dir, 'final-narrated-tight.mp4'), '--script', script, '--no-voice'], { DEMO_OUT: dir, DEMO_AVATAR: 'off' });
+    assert.equal(c.code, 0, c.out);
+    const carded = path.join(dir, 'final-narrated-tight-carded.mp4');
+    const [body] = JSON.parse(fs.readFileSync(`${carded}.timemap.json`, 'utf8')).segments;
+    assert.ok(body.outStart > 3, `the take starts after the intro card, at ${body.outStart}s`);
+    const cardSeams = JSON.parse(fs.readFileSync(path.join(dir, 'cards', 'seams.json'), 'utf8')).seams;
+    assert.equal(cardSeams[0].videoS, Math.round((body.outStart + seams[0].atS) * 1000) / 1000);
+
+    // 2s into the take, in the carded video: back to 2000ms of capture; 1s is the intro card
+    const back = spawnSync(process.execPath, ['timemap.mjs', carded, String(body.outStart + 2)], { cwd: PIPELINE, encoding: 'utf8' });
+    assert.match(back.stdout, /capture clock \(SPEEDS_MS, CUTS_MS\)\s+2000 ms/);
+    const intro = spawnSync(process.execPath, ['timemap.mjs', carded, '1'], { cwd: PIPELINE, encoding: 'utf8' });
+    assert.match(intro.stdout, /in the intro card: there is no take behind it/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe('private-name scan', () => {
   const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
   const repo = () => {

@@ -12,6 +12,10 @@ import { talksBeforeLoad, guardsAfterFirstLine, silentGuardsInScript, silentGuar
 import { pauseHazards, LONG_GAP_MS, OVERLAP_TOLERANCE_MS, demoFromTrace } from '../../author.mjs';
 import { cardVoiceFilter, CARD_LUFS, SPEECH_NORM } from '../../tts.mjs';
 import { waitForMemory } from '../../runlog.mjs';
+import { mapTime, unmapTime, parseClock, clock, traceBack, lineOnset } from '../../timemap.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { addedLines, scanLines, mask } from '../../../docs/private-scan.mjs';
 import { requireFfmpegUnderCi } from '../integration/ffmpeg-ci.mjs';
 
@@ -298,5 +302,62 @@ describe('preflight account checks', () => {
   test('absent warns when seen, present when not seen', () => {
     assert.deepEqual(preflightCheckWarnings(ok, [false, true]), []);
     assert.deepEqual(preflightCheckWarnings(ok, [true, false]), ['an AI agent is on', 'the thread is not empty']);
+  });
+});
+
+describe('timemap: back from a finished video', () => {
+  const map = { segments: [{ from: 0, to: 10, speed: 1, outStart: 0 }, { from: 10, to: 22, speed: 3, outStart: 10 }, { from: 22, to: 30, speed: 1, outStart: 14 }] };
+
+  test('unmapTime inverts mapTime, through a sped-up stretch', () => {
+    for (const t of [0, 5, 13, 21, 25]) assert.ok(Math.abs(unmapTime(map, mapTime(map, t)) - t) < 1e-9, `t=${t}`);
+    assert.equal(unmapTime(map, 12), 16); // 2s into the 3x stretch is 6s of source
+  });
+
+  test('a time with no source behind it (a card, past the end) is null; no segments is unchanged', () => {
+    const carded = { segments: [{ from: 0, to: 20, speed: 1, outStart: 5.25 }] };
+    assert.equal(unmapTime(carded, 2), null);
+    assert.equal(unmapTime(carded, 40), null);
+    assert.equal(unmapTime({ segments: [] }, 7), 7);
+  });
+
+  test('parseClock reads seconds and m:ss.s', () => {
+    assert.equal(parseClock('65.5'), 65.5);
+    assert.equal(parseClock('1:05.5'), 65.5);
+    assert.throws(() => parseClock('a minute'), /not a time/);
+    assert.equal(clock(65.5), '1:05.50');
+  });
+
+  test('traceBack follows the maps from the carded video to the capture clock', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-'));
+    const w = (f, o) => fs.writeFileSync(path.join(dir, f), JSON.stringify(o));
+    w('final-narrated-tight-carded.mp4.timemap.json', { source: 'final-narrated-tight.mp4', segments: [{ from: 0, to: 30, speed: 1, outStart: 5 }] });
+    w('final-narrated-tight.mp4.timemap.json', { source: 'final-narrated.mp4', segments: [{ from: 0, to: 10, speed: 1, outStart: 0 }, { from: 10, to: 40, speed: 2, outStart: 10 }] });
+    w('raw.mp4.timemap.json', { source: 'capture', segments: [{ from: 0, to: 60, speed: 1, outStart: 0 }] });
+    const r = traceBack(path.join(dir, 'final-narrated-tight-carded-inserted.mp4'), 20);
+    // carded 20s -> tightened 15s -> narrated (take) 20s -> capture 20000ms
+    assert.deepEqual(r.steps.map((s) => [s.video, s.s]), [
+      ['final-narrated-tight-carded-inserted.mp4', 20], ['final-narrated-tight-carded.mp4', 20],
+      ['final-narrated-tight.mp4', 15], ['final-narrated.mp4', 20], ['raw.mp4', 20],
+    ]);
+    assert.equal(r.captureMs, 20000);
+    assert.equal(traceBack(path.join(dir, 'final-narrated-tight-carded.mp4'), 2).inside, 'the intro card');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('lineOnset', () => {
+  test('a line after a pause starts where the pause ends', () => {
+    assert.deepEqual(lineOnset(3, { onsets: [1, 3.02] }), { t: 3.02, how: 'after a pause' });
+  });
+
+  test('after a short pause, a short silence counts; with none, the line before\'s end does', () => {
+    const prev = { atS: 1, onset: 1, durS: 2 }; // ends at 3.0
+    assert.deepEqual(lineOnset(3.1, { onsets: [1], fineOnsets: [3.1], prev }), { t: 3.1, how: 'after a short pause' });
+    assert.deepEqual(lineOnset(3, { onsets: [1], fineOnsets: [], prev }), { t: 3, how: 'at the end of the line before' });
+  });
+
+  test('a long gap with no pause found is not inferred: the line is missing', () => {
+    assert.equal(lineOnset(5, { onsets: [1], fineOnsets: [], prev: { atS: 1, onset: 1, durS: 2 } }), null);
+    assert.equal(lineOnset(5, { onsets: [] }), null);
   });
 });
