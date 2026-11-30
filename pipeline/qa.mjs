@@ -11,6 +11,8 @@
 //   black     black frames
 //   streams   audio and video of different lengths, or offset start times
 //   loudness  integrated loudness and true peak outside the delivery range
+//   guard     a popup check (`if ... appears`) that waited its whole timeout
+//             for a popup that never showed, with nothing said (a warning)
 //
 //   node qa.mjs [--video <deliverable.mp4>] [--narrated <x-narrated.mp4>]
 //               [--cues <take.narration.json>] [--json <report.json>]
@@ -35,6 +37,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadTarget } from './target.mjs';
 import { cachedLineSeconds } from './tts.mjs';
+import { silentGuardsInTake } from './script.mjs';
 import { OUT, projectPath as projectFile } from './paths.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -259,6 +262,23 @@ if (cues.length) {
     });
   } else {
     add('sync', 'WARN', null, 'no narrated video found — line sync not checked (pass --narrated)');
+  }
+}
+
+// ---- popup checks that waited in silence, in the take's own timeline ----
+// assemble.mjs writes the popup checks beside the cues. One that waited its
+// whole timeout for a popup that never showed, with no line over it, is a still
+// screen with nothing said: the frozen and dead-air checks below see the
+// symptom; this names the cause and the fix.
+{
+  const guardsPath = cuesPath?.replace(/\.narration\.json$/, '.guards.json');
+  const guards = guardsPath && fs.existsSync(guardsPath) ? JSON.parse(fs.readFileSync(guardsPath, 'utf8')) : [];
+  for (const g of silentGuardsInTake(guards, lines)) {
+    add('guard', 'WARN', g.atMs / 1000,
+      `the popup check for ${g.spec} waited its whole ${(g.timeoutMs / 1000).toFixed(0)}s and the popup never showed; ` +
+        `${(g.silentMs / 1000).toFixed(1)}s of it with nothing said. Move the check right after a line so the line plays over it, ` +
+        'shorten its timeout, or let AUTO_SPEED speed it up',
+      { spec: g.spec, timeoutMs: g.timeoutMs, silentMs: g.silentMs, timeline: 'take' });
   }
 }
 

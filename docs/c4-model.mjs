@@ -500,7 +500,7 @@ const cAuthor = mk(pkgContainers, 'container', '0 · Author', 'author.mjs · Nod
   'to each measured wait, reports any line that will not fit, and proposes a SPEEDS_MS range for ' +
   'whatever narration cannot cover. With --check it re-authors every trace in memory and fails while a ' +
   'committed script differs (pre-commit and CI), and warns where a pause does not fit the measured ' +
-  'clip of the line before it. Optional: a .demo can be written by hand.');
+  'clip of the line before it, and where a popup check would wait in silence. Optional: a .demo can be written by hand.');
 const cScript = mk(pkgContainers, 'container', '1 · Script Compiler', 'script.mjs · Node.js',
   'Compiles a .demo flow into a normal, inspectable scenario module. Refuses to clobber a ' +
   'hand-written scenario. driver.mjs also calls it on the way in.');
@@ -509,12 +509,14 @@ const cDriver = mk(pkgContainers, 'container', '2 · Driver', 'driver.mjs · Nod
   'cursor, click and narration-cue telemetry, plus the real start and end of every wait. Per ' +
   'target it records from its own Chrome profile, keeps chat widgets from loading and hides app ' +
   'banners. Forces a fresh frame after every wait resolves, so a loaded page never shows a stale ' +
-  'spinner. With --preflight it only checks the profile is signed in at the start page. Closes ' +
+  'spinner. Logs every popup check with its timeout and whether it fired. With --preflight it only ' +
+  'checks the profile is signed in at the start page, plus the look-only account checks of a part. Closes ' +
   'Chrome cleanly so cookies flush.');
 const cAssemble = mk(pkgContainers, 'container', '3 · Assembler', 'assemble.mjs · Node.js + ffmpeg',
   'Turns frames into raw.mp4 / cut.mp4. Applies CUTS_MS (drop) and SPEEDS_MS (keep, play fast) and ' +
   'puts the cursor and narration telemetry through the same shift, so nothing desyncs. With ' +
-  'AUTO_SPEED it fast-forwards every logged wait nobody is talking over. Prints the largest ' +
+  'AUTO_SPEED it fast-forwards every logged wait nobody is talking over, popup checks included, and ' +
+  'writes the popup checks on the take clock for the quality gate. Prints the largest ' +
   'inter-frame gaps.');
 const cProject = mk(pkgContainers, 'container', '4 · Zoom Projector', 'project.mjs · Node.js',
   'Clusters clicks less than 2.5s apart into zoom regions, each carrying a focusTrack the ' +
@@ -606,7 +608,8 @@ const cMusic = mk(pkgContainers, 'container', '10 · Music Mixer', 'music.mjs ·
 const cQa = mk(pkgContainers, 'container', '9 · Quality Gate', 'qa.mjs · Node.js + ffmpeg',
   'Measures what a viewer notices and a stage only warns about: two narration lines at once, a ' +
   'line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, ' +
-  'loudness, and a deliverable built from a previous take. Writes a report and a still per line ' +
+  'loudness, a popup check that waited its whole timeout in silence, and a deliverable built from a ' +
+  'previous take. Writes a report and a still per line ' +
   'and per flagged range (a rerun replaces only those, leaving review reports beside them), and exits 1 ' +
   'on any failure.');
 const cBuild = mk(pkgContainers, 'container', 'Build Orchestrator', 'build.mjs · Node.js + ffmpeg',

@@ -351,6 +351,40 @@ export function preflightProblem({ gotoError = null, startUrl, landedUrl, canSig
   return null;
 }
 
+// Account checks before a take, from a manifest part's "preflight" list: look,
+// never touch. A take that depends on the account's state (an AI agent
+// answering on the inbox, an after-hours auto-reply, a thread that already holds
+// the agent's messages) is ruined by a state nobody can see from the script:
+// three takes of a live-agent video failed on the reply side. Each check opens a page
+// of the app and looks for one thing:
+//   { "open": "/settings/inboxes/{inboxId}", "absent": "<selector>", "warn": "the inbox still has an AI agent on" }
+//   { "open": "...", "present": "<selector>", "warn": "..." }
+// `open` is a path of the app ({name} filled from the target's secrets);
+// `absent` warns if the selector shows, `present` if it does not show within
+// `withinS` (default 8). The selectors and pages are the app's, so the checks
+// live in the (private) manifest, not here.
+// Returns the problems with a check list, or [] when it is good.
+export function preflightCheckErrors(checks) {
+  if (checks == null) return [];
+  if (!Array.isArray(checks)) return ['"preflight" must be a list of checks'];
+  const errs = [];
+  checks.forEach((c, i) => {
+    const at = `preflight[${i}]`;
+    if (!c || typeof c !== 'object') return errs.push(`${at} must be an object`);
+    if (typeof c.open !== 'string' || !c.open) errs.push(`${at} needs "open": the page to look at`);
+    if (('absent' in c) === ('present' in c)) errs.push(`${at} needs one of "absent" or "present": what to look for`);
+    else if (typeof (c.absent ?? c.present) !== 'string' || !(c.absent ?? c.present)) errs.push(`${at}: the selector must be a string`);
+    if (typeof c.warn !== 'string' || !c.warn) errs.push(`${at} needs "warn": what to say when the check fails`);
+    if (c.withinS != null && !(c.withinS > 0 && c.withinS <= 60)) errs.push(`${at}: "withinS" must be 1-60`);
+  });
+  return errs;
+}
+
+// The warnings, given whether each check's selector was seen.
+export function preflightCheckWarnings(checks, seen) {
+  return (checks ?? []).flatMap((c, i) => ('absent' in c ? seen[i] : !seen[i]) ? [c.warn] : []);
+}
+
 // a value shown in a message without giving it away: first character and length
 export const maskValue = (v) => `${String(v).slice(0, 1)}${'·'.repeat(Math.max(0, String(v).length - 1))}`;
 

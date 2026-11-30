@@ -60,6 +60,7 @@ import { staleSources, recordVideo, qaCounts } from './memory.mjs';
 import { INSERTED } from './inserts.mjs';
 import { openJournal, waitForMemory } from './runlog.mjs';
 import { scriptProblems } from './author.mjs';
+import { preflightCheckErrors } from './target.mjs';
 import { parseScript, guardsAfterFirstLine } from './script.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -198,6 +199,12 @@ if (!opt.joinOnly) {
   }
 }
 
+// ---- a part's account checks must be well formed before anything runs ----
+for (const part of M.parts) {
+  const errs = preflightCheckErrors(part.preflight);
+  if (errs.length) fail(`part "${part.name}": ${errs.join('; ')}`);
+}
+
 // ---- popups the join would show ----
 // The join starts every part after the first just before its first spoken
 // line, so a popup it closes after that line has started is in the joined
@@ -253,7 +260,9 @@ if (opt.record && !opt.joinOnly) {
     // the record step's inputs, worked out as step() does
     if (opt.resume && journal.canSkip(`${part.name}/record`, journal.inputsOf({ args, env, files: args.filter((a) => path.isAbsolute(a)) }))) continue;
     fs.mkdirSync(dir, { recursive: true });
-    if (run(`${part.name} preflight`, [...args, '--preflight'], env) !== 0) {
+    // the part's account checks (an AI agent on the inbox, an auto-reply) ride along
+    const accountChecks = part.preflight?.length ? ['--checks', JSON.stringify(part.preflight)] : [];
+    if (run(`${part.name} preflight`, [...args, '--preflight', ...accountChecks], env) !== 0) {
       fail(`part "${part.name}": the recording profile is not ready (above). Nothing was recorded; sign it in and build again`);
     }
   }

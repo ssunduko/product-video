@@ -328,6 +328,57 @@ export function guardsAfterFirstLine(steps) {
   return out;
 }
 
+// Popup checks that would wait in silence. An `if ... appears within Ns` waits
+// its whole timeout whenever the popup does not show, which is most takes; with
+// no line playing over it, that is N seconds of a still screen and dead air
+// (two takes of one video failed on an idle opening this way). A line is
+// playing when a `say` started before the guard with only holds and quick steps
+// between, and its length (`lengthMs(text)`, measured or estimated) runs past
+// the guard's start. Flags a guard that leaves SILENT_GUARD_MS or more of its
+// timeout uncovered. Returns [{ guard, timeoutMs, silentMs }] (line numbers).
+export const SILENT_GUARD_MS = 2500; // qa.mjs warns on a still picture from 2.5s (FREEZE_WARN_S)
+const GUARD_QUICK_MS = { hover: 800, click: 800, park: 800, scroll: 600, key: 0, beat: 0 };
+export function silentGuardsInScript(steps, lengthMs) {
+  const out = [];
+  let prev = null;
+  let elapsed = 0;
+  for (const s of steps) {
+    if (s.op === 'if') {
+      const covered = prev ? Math.max(0, (lengthMs(prev.text) ?? 0) - elapsed) : 0;
+      const silentMs = Math.round(s.timeoutMs - covered);
+      if (silentMs >= SILENT_GUARD_MS) out.push({ guard: s.lineNo, timeoutMs: s.timeoutMs, silentMs });
+      prev = null; // how long the guard took is not known
+    } else if (s.op === 'say') {
+      prev = s;
+      elapsed = 0;
+    } else if (s.op === 'hold') elapsed += s.ms;
+    else if (s.op in GUARD_QUICK_MS) elapsed += GUARD_QUICK_MS[s.op];
+    else prev = null;
+  }
+  return out;
+}
+
+// The same, judged on a take: the popup checks the driver logged (assemble.mjs
+// writes them, on the take's clock, to <take>.guards.json) that waited their
+// whole timeout for a popup that never showed, and the part of that wait no line
+// was spoken over. `lines` are the narration cues with their clip length in
+// seconds (durS). Returns the guards with silentMs >= SILENT_GUARD_MS.
+export function silentGuardsInTake(guards, lines, { slackMs = 250 } = {}) {
+  const out = [];
+  for (const g of guards ?? []) {
+    if (g.fired || g.waitedMs < g.timeoutMs - slackMs) continue;
+    let silentMs = g.endMs - g.atMs;
+    for (const l of lines) {
+      if (!l.durS) continue;
+      const a = Math.max(g.atMs, l.atMs);
+      const b = Math.min(g.endMs, l.atMs + l.durS * 1000);
+      if (b > a) silentMs -= b - a;
+    }
+    if (silentMs >= SILENT_GUARD_MS) out.push({ ...g, silentMs: Math.round(silentMs) });
+  }
+  return out;
+}
+
 export function parseScript(src, { file = 'script' } = {}) {
   const meta = {
     name: null,

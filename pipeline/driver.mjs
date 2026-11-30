@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem } from './target.mjs';
+import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings } from './target.mjs';
 import { compileScript, selectorsSidecarPath } from './script.mjs';
 import { OUT } from './paths.mjs';
 
@@ -20,12 +20,28 @@ let targetRef = null;
 // --preflight: open the start page in the recording profile, check it is ready
 // to record (signed in, no sign-on bounce), close Chrome and exit 0 or 1. No take.
 let preflight = false;
+// --checks <json>: with --preflight, the account checks of a manifest part
+// (target.mjs preflightCheckErrors): pages to look at, warnings to give
+let checks = null;
 
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--target' || a === '-t') targetRef = argv[++i];
   else if (a.startsWith('--target=')) targetRef = a.slice('--target='.length);
   else if (a === '--preflight') preflight = true;
+  else if (a === '--checks') {
+    try {
+      checks = JSON.parse(argv[++i]);
+    } catch (e) {
+      console.error(`--checks: not JSON (${e.message})`);
+      process.exit(1);
+    }
+    const errs = preflightCheckErrors(checks);
+    if (errs.length) {
+      console.error(`--checks: ${errs.join('; ')}`);
+      process.exit(1);
+    }
+  }
   else if (!a.startsWith('-') && !inputPath) inputPath = a;
   else {
     console.error(`unexpected argument "${a}"`);
@@ -34,7 +50,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 if (!inputPath) {
-  console.error('usage: node driver.mjs <scenario.mjs|flow.demo> [--target <name>] [--preflight]');
+  console.error('usage: node driver.mjs <scenario.mjs|flow.demo> [--target <name>] [--preflight [--checks <json>]]');
   process.exit(1);
 }
 
@@ -392,7 +408,31 @@ if (preflight) {
   const problem = preflightProblem({
     gotoError, startUrl: START_URL, landedUrl: page.url(), canSignIn, sawLogin, sawApp, readySpec: appSpec,
   });
+
+  // the account checks: open each page and look, nothing is clicked or typed
+  const warnings = [];
+  if (!problem && checks?.length) {
+    const seen = [];
+    for (const c of checks) {
+      let found = false;
+      try {
+        await page.goto(new URL(fillSecrets(c.open, 'preflight check'), APP).href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        const end = Date.now() + (c.withinS ?? 8) * 1000;
+        while (!found && Date.now() < end) {
+          found = Boolean(await findOnce(c.absent ?? c.present));
+          if (!found) await sleep(250);
+        }
+      } catch (e) {
+        warnings.push(`could not check "${c.warn}": ${e.message.split('\n')[0]}`);
+        seen.push('absent' in c ? false : true); // reported above, not twice
+        continue;
+      }
+      seen.push(found);
+    }
+    warnings.push(...preflightCheckWarnings(checks, seen));
+  }
   await shutdownChrome();
+  for (const w of warnings) console.warn(`preflight warning: ${w}`);
   if (problem) {
     console.error(`preflight FAILED: ${problem}.`);
     console.error(
@@ -746,7 +786,15 @@ const d = {
       await waitGone(spec, timeout);
       await nudge();
     }),
-  appears: (spec, timeout) => appears(spec, timeout),
+  // a popup check (`if ... appears`) is a wait too: logged with its timeout and
+  // whether the thing showed, so AUTO_SPEED can fast-forward the silent time it
+  // spends and qa.mjs can flag one that waited its whole timeout with nothing said
+  async appears(spec, timeout = 10000) {
+    const start = Date.now();
+    const fired = await appears(spec, timeout);
+    waits.push({ start, end: Date.now(), kind: 'guard', spec: String(spec), timeoutMs: timeout, fired });
+    return fired;
+  },
   // frame: false parks the cursor without the red frame (the script's `park`)
   async hoverSel(spec, { frame = true } = {}) {
     endTarget();
