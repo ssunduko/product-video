@@ -310,6 +310,24 @@ export function talksBeforeLoad(steps) {
   return out;
 }
 
+// Popup closes the joined video would show: an `if` guard that clicks
+// something away, coming after the script's first `say` and before it does
+// anything else. build.mjs starts every part after the first just before its
+// first spoken line, so a popup closed after that line has started is in the
+// joined video (a member part of a two-part video did this). Returns
+// [{ say, guard }] line numbers.
+export function guardsAfterFirstLine(steps) {
+  const clicks = (s) => (s.children ?? []).some((c) => c.op === 'click' || clicks(c));
+  const first = steps.findIndex((s) => s.op === 'say');
+  if (first < 0) return [];
+  const out = [];
+  for (const s of steps.slice(first + 1)) {
+    if (s.op === 'if' && clicks(s)) out.push({ say: steps[first].lineNo, guard: s.lineNo });
+    else if (!['hold', 'say', 'wait', 'waitGone', 'beat', 'card', 'if'].includes(s.op)) break;
+  }
+  return out;
+}
+
 export function parseScript(src, { file = 'script' } = {}) {
   const meta = {
     name: null,
@@ -489,15 +507,26 @@ export function parseScript(src, { file = 'script' } = {}) {
 
       case 'type': {
         // type "text" into <spec>   |   type secret <name> into <spec>
-        const secret = /^secret\s+([A-Za-z_]\w*)\s+into\s+(.+)$/i.exec(rest);
+        // either one optionally ending `at <n> chars/s` (default: human pace)
+        let body = rest;
+        let cps = null;
+        const speed = /\s+at\s+(\d+(?:\.\d+)?)\s*chars\/s$/i.exec(body);
+        if (speed) {
+          cps = Number(speed[1]);
+          if (!(cps >= 1 && cps <= 100)) fail('a typing speed is `at <1-100> chars/s`');
+          body = body.slice(0, speed.index);
+        }
+        const withSpeed = (step) => (cps == null ? step : { ...step, cps });
+
+        const secret = /^secret\s+([A-Za-z_]\w*)\s+into\s+(.+)$/i.exec(body);
         if (secret) {
-          push({ op: 'type', secret: secret[1], sel: specKey(secret[2], 'css') });
+          push(withSpeed({ op: 'type', secret: secret[1], sel: specKey(secret[2], 'css') }));
           break;
         }
 
-        const lit = /^"((?:[^"\\]|\\.)*)"\s+into\s+(.+)$/i.exec(rest);
-        if (!lit) fail('type takes `type "text" into <selector>` or `type secret <name> into <selector>`');
-        push({ op: 'type', text: unquote(lit[1]), sel: specKey(lit[2], 'css') });
+        const lit = /^"((?:[^"\\]|\\.)*)"\s+into\s+(.+)$/i.exec(body);
+        if (!lit) fail('type takes `type "text" into <selector>` or `type secret <name> into <selector>`, optionally ending `at <n> chars/s`');
+        push(withSpeed({ op: 'type', text: unquote(lit[1]), sel: specKey(lit[2], 'css') }));
         break;
       }
 
@@ -609,13 +638,15 @@ function emitSteps(steps, indent, out) {
       case 'hold':
         out.push(`${pad}await d.hold(${step.ms});`);
         break;
-      case 'type':
+      case 'type': {
+        const opts = step.cps != null ? `, { cps: ${step.cps} }` : '';
         out.push(
           step.secret
-            ? `${pad}await d.type(SEL.${step.sel}, d.secret(${q(step.secret)}));`
-            : `${pad}await d.type(SEL.${step.sel}, ${q(step.text)});`,
+            ? `${pad}await d.type(SEL.${step.sel}, d.secret(${q(step.secret)})${opts});`
+            : `${pad}await d.type(SEL.${step.sel}, ${q(step.text)}${opts});`,
         );
         break;
+      }
       case 'scroll':
         out.push(`${pad}await d.wheel(${step.px});`);
         break;

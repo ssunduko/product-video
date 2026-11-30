@@ -32,7 +32,7 @@ import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import { loadTarget } from './target.mjs';
 import { parseScript, sectionCards } from './script.mjs';
 import { readTimeMap, mapTime } from './timemap.mjs';
-import { pickProvider, speak, audioDuration, avatarEnabled } from './tts.mjs';
+import { pickProvider, speak, audioDuration, avatarEnabled, loudnessOf, cardVoiceFilter, SPEECH_NORM, CARD_LUFS } from './tts.mjs';
 import { BRAND_DIR, LOGO_WHITE as LOGO, readStyleGuide, mix, shade } from './brand.mjs';
 import { OUT, projectPath } from './paths.mjs';
 
@@ -55,11 +55,24 @@ const XFADE = Number(process.env.CARD_XFADE ?? 0.75);
 const LEAD = Math.max(0.6, XFADE + 0.25);
 const TAIL = 1.2; // silence after it, so the card does not end on the last word
 
-// The card voice gets the same treatment as the narration, or the cards sit at
-// a different level from the body of the video and the join is audible.
-const SPEECH_FILTER =
-  process.env.NARRATION_FILTER ??
-  'speechnorm=e=3:r=0.0008:l=1,loudnorm=I=-16:TP=-1.5:LRA=11';
+// The card voice must sit at the narration's level, or the join is audible.
+// narrate.mjs levels the whole narration track to CARD_LUFS with loudnorm, but
+// loudnorm on one short card clip misjudges it: the take-7 review measured card
+// voices up to 3 LU quieter and 2 LU louder than the narration (on the cached
+// voices of three videos, a 3.0-3.5 LU spread). So each card voice gets the
+// same speech expansion, is measured once through the very chain it is
+// rendered with (`pre`: the lead-in silence changes what speechnorm does), and
+// takes a static gain to CARD_LUFS, with a limiter holding the true peak under
+// -1.5 dB: on the same voices, -16.0 to -16.2 LUFS. A NARRATION_FILTER set in
+// the environment is used as it is instead.
+// (cardVoiceFilter and SPEECH_NORM live in tts.mjs, so the tests can reach them)
+const voiceFilterFor = (file, pre) => {
+  // the render pads to the card's length (-t); the measurement only needs the tail
+  const measure = `${pre.replace(/(^|,)apad$/, `$1apad=pad_dur=${TAIL}`)},${SPEECH_NORM}`;
+  const [filter, gainDb] = cardVoiceFilter(process.env.NARRATION_FILTER ? null : loudnessOf(file, measure));
+  if (gainDb != null) console.log(`         levelled ${gainDb >= 0 ? '+' : ''}${gainDb.toFixed(1)} dB to ${CARD_LUFS} LUFS`);
+  return filter;
+};
 
 // ---- style guide ----
 // Colour and type come from brand/StyleGuide.txt via brand.mjs, shared with
@@ -445,7 +458,7 @@ function hasAudio(file) {
 }
 
 // The avatar's own audio is the voice. It gets the same LEAD/TAIL as a card
-// (the first and last frames held), the same speech filter, and the same outer
+// (the first and last frames held), the same voice levelling, and the same outer
 // fades, so an avatar card joins the demo exactly like a still one. The clip is
 // cropped square to fill the bubble — centred across, and biased to the top on
 // a tall clip, where the face is.
@@ -454,6 +467,7 @@ function buildAvatarClip({ avatar, png, mask, out, fadeIn, fadeOut }) {
   const seconds = clipS + LEAD + TAIL;
   const delayMs = Math.round(LEAD * 1000);
   const D = BUBBLE.d;
+  const aPre = `aformat=sample_rates=44100:channel_layouts=stereo,adelay=${delayMs}|${delayMs},apad`;
 
   const fades = [];
   if (fadeIn) fades.push('fade=t=in:st=0:d=0.5');
@@ -466,7 +480,7 @@ function buildAvatarClip({ avatar, png, mask, out, fadeIn, fadeOut }) {
     `tpad=start_duration=${LEAD}:start_mode=clone:stop_duration=${TAIL}:stop_mode=clone,format=rgba[face];` +
     `[2:v]format=gray[mask];[face][mask]alphamerge[disc];` +
     `[0:v][disc]overlay=${BUBBLE.cx - D / 2}:${BUBBLE.cy - D / 2}:shortest=1,${fades.join(',')}[v];` +
-    `[1:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=${delayMs}|${delayMs},apad,${SPEECH_FILTER}[a]`;
+    `[1:a]${aPre},${voiceFilterFor(avatar, aPre)}[a]`;
 
   ff([
     '-y', '-loglevel', 'error',
@@ -504,11 +518,12 @@ async function buildClip({ png, seconds, audioFile, out, fadeIn, fadeOut }) {
   else args.push('-f', 'lavfi', '-t', seconds.toFixed(2), '-i', 'anullsrc=r=44100:cl=stereo');
 
   const delayMs = Math.round(LEAD * 1000);
+  const aPre = `adelay=${delayMs}|${delayMs},apad`;
 
   args.push(
     '-filter_complex',
     audioFile
-      ? `[0:v]${vf}[v];[1:a]adelay=${delayMs}|${delayMs},apad,${SPEECH_FILTER}[a]`
+      ? `[0:v]${vf}[v];[1:a]${aPre},${voiceFilterFor(audioFile, aPre)}[a]`
       : `[0:v]${vf}[v];[1:a]anull[a]`,
     '-map', '[v]', '-map', '[a]',
     '-r', String(FPS),

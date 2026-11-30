@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue } from './target.mjs';
+import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem } from './target.mjs';
 import { compileScript, selectorsSidecarPath } from './script.mjs';
 import { OUT } from './paths.mjs';
 
@@ -17,11 +17,15 @@ import { OUT } from './paths.mjs';
 const argv = process.argv.slice(2);
 let inputPath = null;
 let targetRef = null;
+// --preflight: open the start page in the recording profile, check it is ready
+// to record (signed in, no sign-on bounce), close Chrome and exit 0 or 1. No take.
+let preflight = false;
 
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--target' || a === '-t') targetRef = argv[++i];
   else if (a.startsWith('--target=')) targetRef = a.slice('--target='.length);
+  else if (a === '--preflight') preflight = true;
   else if (!a.startsWith('-') && !inputPath) inputPath = a;
   else {
     console.error(`unexpected argument "${a}"`);
@@ -30,7 +34,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 if (!inputPath) {
-  console.error('usage: node driver.mjs <scenario.mjs|flow.demo> [--target <name>]');
+  console.error('usage: node driver.mjs <scenario.mjs|flow.demo> [--target <name>] [--preflight]');
   process.exit(1);
 }
 
@@ -363,7 +367,44 @@ if (finalSize.w !== VIEWPORT.width || finalSize.h !== VIEWPORT.height) {
   );
 }
 
-await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+let gotoError = null;
+try {
+  await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+} catch (e) {
+  if (!preflight) throw e;
+  gotoError = e.message.split('\n')[0];
+}
+
+// ---- preflight: ready to record? (build.mjs runs it before any part records) ----
+if (preflight) {
+  const canSignIn = Boolean(SEL.loginHeading && (SEL.userMenu || auth?.selectors?.username));
+  const appSpec = SEL.userMenu ?? SEL.ready ?? null;
+  let sawLogin = false;
+  let sawApp = false;
+  if (!gotoError) {
+    const end = Date.now() + 20000;
+    while (Date.now() < end && !sawLogin && !sawApp && (SEL.loginHeading || appSpec)) {
+      if (SEL.loginHeading && (await findOnce(SEL.loginHeading))) sawLogin = true;
+      else if (appSpec && (await findOnce(appSpec))) sawApp = true;
+      else await sleep(250);
+    }
+  }
+  const problem = preflightProblem({
+    gotoError, startUrl: START_URL, landedUrl: page.url(), canSignIn, sawLogin, sawApp, readySpec: appSpec,
+  });
+  await shutdownChrome();
+  if (problem) {
+    console.error(`preflight FAILED: ${problem}.`);
+    console.error(
+      `Sign the profile in by hand: with this Chrome closed, run\n  "${CHROME}" --user-data-dir="${PROFILE}" ${APP}\n` +
+        'sign in, close the window, and build again.',
+    );
+    process.exit(1);
+  }
+  const seen = sawApp ? 'signed in' : sawLogin ? 'at the sign-in screen (the take signs in itself)' : 'the start page opened';
+  console.log(`preflight passed: ${seen}, profile ${path.basename(PROFILE)}`);
+  process.exit(0);
+}
 
 // ---- screencast ----
 const frames = [];
@@ -421,6 +462,27 @@ const narration = [];
 // ones nobody is talking over, so a slow page load costs a second of video
 // instead of however long the app took on the day.
 const waits = [];
+// After a wait resolves: make sure the take shows it. The screencast sends a
+// frame only when the page repaints, and a page that finished loading may not
+// repaint again until something moves, so the recording kept a spinner on
+// screen for 3.6s after the rows had loaded. A 1px mouse nudge (and back; the
+// composited cursor is drawn from the logged samples, so it does not move) plus
+// one forced repaint of an invisible pixel puts a fresh frame in the take.
+async function nudge() {
+  try {
+    await page.mouse.move(cursor.x + 1, cursor.y);
+    await page.mouse.move(cursor.x, cursor.y);
+    await page.evaluate(() => new Promise((done) => {
+      const dot = document.createElement('div');
+      dot.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;background:rgba(0,0,0,0.01);pointer-events:none;z-index:2147483647';
+      document.documentElement.appendChild(dot);
+      requestAnimationFrame(() => requestAnimationFrame(() => { dot.remove(); done(); }));
+    }));
+  } catch {
+    // a navigation in flight: the new page paints anyway
+  }
+}
+
 async function timed(kind, spec, fn) {
   const start = Date.now();
   try {
@@ -672,8 +734,18 @@ const d = {
   say(text) {
     narration.push({ t: Date.now(), text: String(text) });
   },
-  waitSel: (spec, timeout) => timed('wait', spec, () => waitSpec(spec, timeout)),
-  waitGone: (spec, timeout) => timed('waitGone', spec, () => waitGone(spec, timeout)),
+  // a resolved wait is followed by a fresh frame (nudge), not a stale one
+  waitSel: (spec, timeout) =>
+    timed('wait', spec, async () => {
+      const el = await waitSpec(spec, timeout);
+      await nudge();
+      return el;
+    }),
+  waitGone: (spec, timeout) =>
+    timed('waitGone', spec, async () => {
+      await waitGone(spec, timeout);
+      await nudge();
+    }),
   appears: (spec, timeout) => appears(spec, timeout),
   // frame: false parks the cursor without the red frame (the script's `park`)
   async hoverSel(spec, { frame = true } = {}) {
@@ -708,7 +780,9 @@ const d = {
   // sends the whole string to whatever else holds focus. That is how a take
   // ends up typing a question into a settings search box and wandering off
   // into pages the flow never meant to touch.
-  async type(spec, text, { clear = true } = {}) {
+  // `cps` (the script's `at <n> chars/s`) sets the pace; without it, the human
+  // pace below (about 7 chars/s, with the per-key re-measure)
+  async type(spec, text, { clear = true, cps = null } = {}) {
     if (text == null) throw new Error(`nothing to type into ${spec}`);
 
     endTarget();
@@ -766,8 +840,14 @@ const d = {
     const track = [];
     const shown = await visibleBox(el, box);
     let last = shown;
+    // at a set pace, each key is due at a fixed time from the first, so the
+    // re-measure below does not slow it down; a pace the page cannot keep up
+    // with simply types as fast as it can
+    const typedFrom = Date.now();
+    let i = 0;
     for (const ch of String(text)) {
       await page.keyboard.type(ch);
+      i++;
       log('move', 'text');
       const raw = await el.boundingBox().catch(() => null);
       const now = raw && (await visibleBox(el, raw));
@@ -776,7 +856,7 @@ const d = {
         track.push({ t: Date.now(), x: now.x, y: now.y, w: now.width, h: now.height });
         last = now;
       }
-      await sleep(55);
+      await sleep(cps ? Math.max(0, typedFrom + (i * 1000) / cps - Date.now()) : 55);
     }
 
     await sleep(200);

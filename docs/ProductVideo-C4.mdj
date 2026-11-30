@@ -6272,7 +6272,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: author.mjs · Node.js\n\nTurns an observed walk of the app into the DSL. Reads a trace — the selectors found and the wait times measured — and emits the .demo and its selector sidecar together. Sizes the narration to each measured wait, reports any line that will not fit, and proposes a SPEEDS_MS range for whatever narration cannot cover. With --check it re-authors every trace in memory and fails while a committed script differs (pre-commit and CI). Optional: a .demo can be written by hand."
+              "documentation": "Technology: author.mjs · Node.js\n\nTurns an observed walk of the app into the DSL. Reads a trace — the selectors found and the wait times measured — and emits the .demo and its selector sidecar together. Sizes the narration to each measured wait, reports any line that will not fit, and proposes a SPEEDS_MS range for whatever narration cannot cover. With --check it re-authors every trace in memory and fails while a committed script differs (pre-commit and CI), and warns where a pause does not fit the measured clip of the line before it. Optional: a .demo can be written by hand."
             },
             {
               "_type": "UMLClass",
@@ -6296,7 +6296,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: driver.mjs · Node.js + puppeteer-core\n\nLaunches Chrome, signs in if the target says to, runs the flow, and records a screencast plus cursor, click and narration-cue telemetry, plus the real start and end of every wait. Per target it records from its own Chrome profile, keeps chat widgets from loading and hides app banners. Closes Chrome cleanly so cookies flush."
+              "documentation": "Technology: driver.mjs · Node.js + puppeteer-core\n\nLaunches Chrome, signs in if the target says to, runs the flow, and records a screencast plus cursor, click and narration-cue telemetry, plus the real start and end of every wait. Per target it records from its own Chrome profile, keeps chat widgets from loading and hides app banners. Forces a fresh frame after every wait resolves, so a loaded page never shows a stale spinner. With --preflight it only checks the profile is signed in at the start page. Closes Chrome cleanly so cookies flush."
             },
             {
               "_type": "UMLClass",
@@ -6368,7 +6368,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: cards.mjs · Node.js + canvas + ffmpeg\n\nRenders branded intro/outro title cards, voices them with the same provider, and dissolves them on with the concat filter rather than the demuxer. With DEMO_AVATAR on, a presenter avatar clip voices each card from a round bubble in its bottom-right corner instead of TTS."
+              "documentation": "Technology: cards.mjs · Node.js + canvas + ffmpeg\n\nRenders branded intro/outro title cards, voices them with the same provider (each voice levelled to the narration by one measured static gain), and dissolves them on with the concat filter rather than the demuxer. With DEMO_AVATAR on, a presenter avatar clip voices each card from a round bubble in its bottom-right corner instead of TTS."
             },
             {
               "_type": "UMLClass",
@@ -6548,7 +6548,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: build.mjs · Node.js + ffmpeg\n\nBuilds a whole video from its manifest: records and renders every part into its own folder, gates each on the quality gate, trims the silence at each join by measurement, crossfades the parts and gates the result. A part can be an explainer instead of a take: voiced, rendered and carded with no recording. Stops at the first failed gate."
+              "documentation": "Technology: build.mjs · Node.js + ffmpeg\n\nBuilds a whole video from its manifest: records and renders every part into its own folder, gates each on the quality gate, trims the silence at each join by measurement, crossfades the parts and gates the result. A part can be an explainer instead of a take: voiced, rendered and carded with no recording. Before anything records it checks the scripts against their traces and that every recording profile is signed in, and warns about popups the join would show. Stops at the first failed gate."
             },
             {
               "_type": "UMLClass",
@@ -90360,7 +90360,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: child processes\n\ndriver, assemble, project, compose, narrate, tighten and cards, in order, each with the part's folder and the manifest env. Prints the part's before-the-take note first. An explainer part runs voiceover, explainer (with its layout gate and stills) and cards instead."
+              "documentation": "Technology: child processes\n\ndriver, assemble, project, compose, narrate, tighten and cards, in order, each with the part's folder and the manifest env. Prints the part's before-the-take note first. An explainer part runs voiceover, explainer (with its layout gate and stills) and cards instead. Waits for free memory before compose."
             },
             {
               "_type": "UMLClass",

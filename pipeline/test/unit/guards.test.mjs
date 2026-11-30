@@ -1,12 +1,17 @@
 // The checks that refuse a script, a commit or a CI run before they go wrong:
-// real values in a script (target.mjs), talking before a page has loaded
-// (script.mjs), the private-name scan (docs/private-scan.mjs) and ffmpeg under
-// CI (test/integration/ffmpeg-ci.mjs).
+// real values in a script and an unready recording profile (target.mjs),
+// talking before a page has loaded, popups closed after a part's first line and
+// typing speed (script.mjs), pauses that do not fit their line (author.mjs),
+// card voice levels (tts.mjs), room to render (runlog.mjs), the private-name
+// scan (docs/private-scan.mjs) and ffmpeg under CI (test/integration/ffmpeg-ci.mjs).
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { realValuesIn, scriptRealValues, maskValue } from '../../target.mjs';
-import { talksBeforeLoad, parseScript, compileScript } from '../../script.mjs';
+import { realValuesIn, scriptRealValues, maskValue, preflightProblem } from '../../target.mjs';
+import { talksBeforeLoad, guardsAfterFirstLine, parseScript, compileScript } from '../../script.mjs';
+import { pauseHazards, LONG_GAP_MS, OVERLAP_TOLERANCE_MS, demoFromTrace } from '../../author.mjs';
+import { cardVoiceFilter, CARD_LUFS, SPEECH_NORM } from '../../tts.mjs';
+import { waitForMemory } from '../../runlog.mjs';
 import { addedLines, scanLines, mask } from '../../../docs/private-scan.mjs';
 import { requireFfmpegUnderCi } from '../integration/ffmpeg-ci.mjs';
 
@@ -106,6 +111,12 @@ describe('private scan', () => {
   test('example emails and 555-01xx numbers pass', () => {
     assert.deepEqual(scanLines([{ file: 'a', line: 1, text: 'help@example.com (805) 555-0147' }], []), []);
   });
+
+  test('a number is a phone only when written as one; ten bare digits are not', () => {
+    const dashed = ['415', '555', '2671'].join('-');
+    assert.deepEqual(scanLines([{ file: 'a', line: 1, text: `call ${dashed}` }], []).map((h) => h.kind), ['phone number']);
+    assert.deepEqual(scanLines([{ file: 'a', line: 1, text: 'z-index:2147483647; id 4155552671' }], []), []);
+  });
 });
 
 describe('ffmpeg under CI', () => {
@@ -114,5 +125,129 @@ describe('ffmpeg under CI', () => {
     assert.doesNotThrow(() => requireFfmpegUnderCi({}, false));
     assert.doesNotThrow(() => requireFfmpegUnderCi({ CI: 'false' }, false));
     assert.doesNotThrow(() => requireFfmpegUnderCi({ CI: 'true' }, true));
+  });
+});
+
+describe('preflightProblem', () => {
+  const start = 'https://app.example.com/inbox';
+
+  test('ready: signed in, or at a sign-in screen the target can handle', () => {
+    assert.equal(preflightProblem({ startUrl: start, landedUrl: start, sawApp: true, readySpec: '#ready' }), null);
+    assert.equal(preflightProblem({ startUrl: start, landedUrl: start, canSignIn: true, sawLogin: true }), null);
+    assert.equal(preflightProblem({ startUrl: start, landedUrl: start }), null, 'nothing to check against');
+  });
+
+  test('a start page that does not open is a sign-on bounce', () => {
+    assert.match(preflightProblem({ gotoError: 'net::ERR_ABORTED at https://app.example.com', startUrl: start, landedUrl: 'about:blank' }), /did not open \(net::ERR_ABORTED.*single sign-on/);
+  });
+
+  test('landing on another site is signed out; a regional host of the same domain is not', () => {
+    assert.match(preflightProblem({ startUrl: start, landedUrl: 'https://login.other-idp.test/authorize', sawApp: true }), /another site \(login\.other-idp\.test\).*signed out/);
+    assert.equal(preflightProblem({ startUrl: start, landedUrl: 'https://app-eu.example.com/inbox', sawApp: true, readySpec: '#ready' }), null);
+  });
+
+  test('the first screen never appearing is signed out', () => {
+    assert.match(preflightProblem({ startUrl: start, landedUrl: start, readySpec: '#ready' }), /\(#ready\) never appeared/);
+    assert.match(preflightProblem({ startUrl: start, landedUrl: start, canSignIn: true }), /neither the sign-in screen nor the signed-in app/);
+  });
+});
+
+// a script with one beat whose lines are `body` (one step per line)
+const oneBeat = (...body) =>
+  ['name: t', 'intro: T | t', '', 'selectors:', '  btn = css #b', '  field = css #f', '  pop = css #p', '', 'beat One', ...body.map((l) => `  ${l}`), ''].join('\n');
+const stepsOf = (...body) => parseScript(oneBeat(...body), { file: 't.demo' }).steps;
+
+describe('pauseHazards', () => {
+  const len = (ms) => () => ms;
+
+  test('a hold shorter than the measured line is an overlap; within the tolerance it is not', () => {
+    const steps = stepsOf('say "One."', 'hold 2s', 'say "Two."');
+    assert.deepEqual(pauseHazards(steps, len(2500)), [{ line: 10, next: 12, gapMs: -500, kind: 'overlap' }]);
+    assert.deepEqual(pauseHazards(steps, len(2000 + OVERLAP_TOLERANCE_MS)), []);
+  });
+
+  test('quick steps count toward the pause; a long silence is a gap', () => {
+    assert.deepEqual(pauseHazards(stepsOf('say "One."', 'hold 1s', 'click @btn', 'say "Two."'), len(1700)), []);
+    const [gap] = pauseHazards(stepsOf('say "One."', 'hold 6s', 'say "Two."'), len(1000));
+    assert.equal(gap.kind, 'gap');
+    assert.equal(gap.gapMs, 5000);
+    assert.ok(gap.gapMs > LONG_GAP_MS);
+  });
+
+  test('a wait, page load or guard between makes the pause unknowable, and an unmeasured line is skipped', () => {
+    assert.deepEqual(pauseHazards(stepsOf('say "One."', 'wait @btn within 5s', 'say "Two."'), len(9000)), []);
+    assert.deepEqual(pauseHazards(stepsOf('say "One."', 'open /x', 'say "Two."'), len(9000)), []);
+    assert.deepEqual(pauseHazards(stepsOf('say "One."', 'hold 1s', 'say "Two."'), () => null), []);
+  });
+});
+
+describe('guardsAfterFirstLine', () => {
+  const guard = ['if @pop appears within 2s', '  click @pop', 'end'];
+
+  test('a popup closed after the first line has started is flagged', () => {
+    assert.deepEqual(guardsAfterFirstLine(stepsOf('wait @btn within 5s', 'say "Hi."', ...guard, 'click @btn')), [{ say: 11, guard: 12 }]);
+  });
+
+  test('a guard before the first line, or later in the flow, is fine', () => {
+    assert.deepEqual(guardsAfterFirstLine(stepsOf(...guard, 'say "Hi."', 'click @btn')), []);
+    assert.deepEqual(guardsAfterFirstLine(stepsOf('say "Hi."', 'click @btn', ...guard)), []);
+  });
+
+  test('a guard that only waits (no click) is not a popup close', () => {
+    assert.deepEqual(guardsAfterFirstLine(stepsOf('say "Hi."', 'if @pop appears within 2s', '  hold 1s', 'end')), []);
+  });
+});
+
+describe('typing speed', () => {
+  test('`at <n> chars/s` on either type form sets the pace, and compiles into the call', () => {
+    const steps = stepsOf('type "hello there" into @field at 25 chars/s', 'type secret pass into @field at 40 chars/s', 'type "slow" into @field');
+    const types = steps.filter((s) => s.op === 'type');
+    assert.deepEqual(types.map((s) => s.cps ?? null), [25, 40, null]);
+    const { source } = compileScript(oneBeat('type "hello there" into @field at 25 chars/s'), { file: 't.demo', resolved: {} });
+    assert.ok(source.includes("await d.type(SEL.field, 'hello there', { cps: 25 });"), source);
+  });
+
+  test('a pace outside 1-100 chars/s is refused', () => {
+    assert.throws(() => stepsOf('type "x" into @field at 500 chars/s'), /at <1-100> chars\/s/);
+  });
+
+  test('a trace step\'s cps reaches the script', () => {
+    const trace = { name: 'cps', intro: 'A | b', selectors: { field: { intent: 'the field', spec: 'css #f' } },
+      beats: [{ title: 'One', steps: [{ op: 'type', name: 'field', text: 'a long request', cps: 30 }] }] };
+    assert.match(demoFromTrace(trace).demo, /type "a long request" into @field at 30 chars\/s/);
+  });
+});
+
+describe('cardVoiceFilter', () => {
+  test('a measured clip gets a static gain to CARD_LUFS behind a limiter, capped', () => {
+    const [filter, gain] = cardVoiceFilter(-20, '');
+    assert.equal(gain, CARD_LUFS + 20);
+    assert.ok(filter.startsWith(`${SPEECH_NORM},volume=4.00dB,alimiter=`), filter);
+    assert.equal(cardVoiceFilter(-60, '')[1], 12, 'never more than 12 dB');
+  });
+
+  test('an unmeasurable clip falls back to loudnorm; NARRATION_FILTER wins', () => {
+    assert.deepEqual(cardVoiceFilter(null, ''), [`${SPEECH_NORM},loudnorm=I=${CARD_LUFS}:TP=-1.5:LRA=11`, null]);
+    assert.deepEqual(cardVoiceFilter(-20, 'anull'), ['anull', null]);
+  });
+});
+
+describe('waitForMemory', () => {
+  const quiet = { sleep: () => {}, log: () => {} };
+
+  test('enough free memory goes straight on', () => {
+    assert.deepEqual(waitForMemory({ ...quiet, freeMb: () => 8000 }), { ok: true, freeMb: 8000, waitedS: 0 });
+  });
+
+  test('short memory waits until it frees up', () => {
+    const seq = [1000, 1500, 4000];
+    assert.deepEqual(waitForMemory({ ...quiet, freeMb: () => seq.shift(), everyS: 5 }), { ok: true, freeMb: 4000, waitedS: 10 });
+  });
+
+  test('memory that never frees up warns and goes on', () => {
+    const logs = [];
+    const r = waitForMemory({ sleep: () => {}, log: (m) => logs.push(m), freeMb: () => 1600, waitS: 15, everyS: 5 });
+    assert.deepEqual(r, { ok: false, freeMb: 1600, waitedS: 15 });
+    assert.match(logs.at(-1), /still only 1600 MB free after 15s; going on.*--resume/);
   });
 });

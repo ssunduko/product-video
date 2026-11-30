@@ -499,7 +499,8 @@ const cAuthor = mk(pkgContainers, 'container', '0 · Author', 'author.mjs · Nod
   'wait times measured — and emits the .demo and its selector sidecar together. Sizes the narration ' +
   'to each measured wait, reports any line that will not fit, and proposes a SPEEDS_MS range for ' +
   'whatever narration cannot cover. With --check it re-authors every trace in memory and fails while a ' +
-  'committed script differs (pre-commit and CI). Optional: a .demo can be written by hand.');
+  'committed script differs (pre-commit and CI), and warns where a pause does not fit the measured ' +
+  'clip of the line before it. Optional: a .demo can be written by hand.');
 const cScript = mk(pkgContainers, 'container', '1 · Script Compiler', 'script.mjs · Node.js',
   'Compiles a .demo flow into a normal, inspectable scenario module. Refuses to clobber a ' +
   'hand-written scenario. driver.mjs also calls it on the way in.');
@@ -507,7 +508,9 @@ const cDriver = mk(pkgContainers, 'container', '2 · Driver', 'driver.mjs · Nod
   'Launches Chrome, signs in if the target says to, runs the flow, and records a screencast plus ' +
   'cursor, click and narration-cue telemetry, plus the real start and end of every wait. Per ' +
   'target it records from its own Chrome profile, keeps chat widgets from loading and hides app ' +
-  'banners. Closes Chrome cleanly so cookies flush.');
+  'banners. Forces a fresh frame after every wait resolves, so a loaded page never shows a stale ' +
+  'spinner. With --preflight it only checks the profile is signed in at the start page. Closes ' +
+  'Chrome cleanly so cookies flush.');
 const cAssemble = mk(pkgContainers, 'container', '3 · Assembler', 'assemble.mjs · Node.js + ffmpeg',
   'Turns frames into raw.mp4 / cut.mp4. Applies CUTS_MS (drop) and SPEEDS_MS (keep, play fast) and ' +
   'puts the cursor and narration telemetry through the same shift, so nothing desyncs. With ' +
@@ -529,7 +532,8 @@ const cTighten = mk(pkgContainers, 'container', '7 · Tightener', 'tighten.mjs �
   'Refuses to write if a seam lands on speech or a zoom. Always writes its output, even with ' +
   'nothing to cut, so the next stage can never pick up an earlier take.');
 const cCards = mk(pkgContainers, 'container', '8 · Card Renderer', 'cards.mjs · Node.js + canvas + ffmpeg',
-  'Renders branded intro/outro title cards, voices them with the same provider, and dissolves them ' +
+  'Renders branded intro/outro title cards, voices them with the same provider (each voice levelled ' +
+  'to the narration by one measured static gain), and dissolves them ' +
   'on with the concat filter rather than the demuxer. With DEMO_AVATAR on, a presenter avatar clip ' +
   'voices each card from a round bubble in its bottom-right corner instead of TTS.');
 
@@ -609,7 +613,9 @@ const cBuild = mk(pkgContainers, 'container', 'Build Orchestrator', 'build.mjs �
   'Builds a whole video from its manifest: records and renders every part into its own folder, ' +
   'gates each on the quality gate, trims the silence at each join by measurement, crossfades the ' +
   'parts and gates the result. A part can be an explainer instead of a take: voiced, rendered and ' +
-  'carded with no recording. Stops at the first failed gate.');
+  'carded with no recording. Before anything records it checks the scripts against their traces and ' +
+  'that every recording profile is signed in, and warns about popups the join would show. Stops at ' +
+  'the first failed gate.');
 const dManifests = mk(pkgContainers, 'store', 'Video manifests', 'videos/*.json',
   'One per finished video: its parts in recording order with what must be true before each take, ' +
   'the settings every stage runs with, and how the parts join. Committed.');
@@ -1761,7 +1767,8 @@ const bFolders = mk(pkgBuild, 'component', 'Part folders', 'paths.mjs · DEMO_OU
 const bRunner = mk(pkgBuild, 'component', 'Part runner', 'child processes',
   "driver, assemble, project, compose, narrate, tighten and cards, in order, each with the part's " +
   "folder and the manifest env. Prints the part's before-the-take note first. An explainer part runs " +
-  'voiceover, explainer (with its layout gate and stills) and cards instead.');
+  'voiceover, explainer (with its layout gate and stills) and cards instead. Waits for free memory ' +
+  'before compose.');
 const bGate = mk(pkgBuild, 'component', 'Part gate', 'qa.mjs',
   'Runs the quality gate on each part and stops the build on a failure, naming the part to fix ' +
   'and how to rerun it.');

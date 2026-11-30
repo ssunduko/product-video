@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { PIPELINE, ROOT, tempDir, runStage, makeClip, hasFfmpeg } from './helpers.mjs';
+import { PIPELINE, ROOT, tempDir, runStage, makeClip, hasFfmpeg, ff } from './helpers.mjs';
+import { clipKey, spokenForm } from '../../tts.mjs';
 
 describe('driver refuses a script that names a real value', () => {
   test('exits before Chrome, naming the line and the value masked', () => {
@@ -68,10 +69,69 @@ describe('build.mjs refuses a script out of step with its trace', () => {
     assert.doesNotMatch(r.out, /part 1\/1/, 'no part started');
   });
 
-  test('a script in step with its trace gets past the check', () => {
+  test('a script in step with its trace gets past the check, to the preflight', () => {
     const r = build(copy());
     assert.doesNotMatch(r.out, /out of step/);
-    assert.match(r.out, /part 1\/1: one/);
+    assert.match(r.out, /--- one preflight: node driver\.mjs .*grammar-tour-trace\.demo --preflight/);
+  });
+
+  test('a part whose profile is not ready stops the build before anything records', () => {
+    // the copy has no target for the script, so its preflight fails
+    const r = build(copy());
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /part "one": the recording profile is not ready \(above\)\. Nothing was recorded/);
+    assert.doesNotMatch(r.out, /part 1\/1|one record:/, 'no part started');
+  });
+
+  test('a later part that closes a popup after its first line is warned about before anything records', () => {
+    const c = copy();
+    fs.writeFileSync(path.join(c.root, 'scripts', 'second.demo'), [
+      'name: second', '', 'selectors:', '  pop = css #pop', '  ready = css #ready', '',
+      'beat One', '  wait @ready within 5s', '  say "Welcome back."', '  if @pop appears within 2s', '    click @pop', '  end', '  hold 1s', '',
+    ].join('\n'));
+    fs.writeFileSync(c.manifest, JSON.stringify({ name: 'stale', parts: [
+      { name: 'one', script: 'scripts/grammar-tour-trace.demo' },
+      { name: 'two', script: 'scripts/second.demo' },
+    ] }));
+    const r = spawnSync(process.execPath, ['build.mjs', c.manifest, '--no-gate', '--no-record'], {
+      cwd: c.pipe, encoding: 'utf8', timeout: 120000, env: { ...process.env, DEMO_OUT: path.join(c.root, 'out') },
+    });
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    assert.match(out, /warning: part "two" closes a popup \(the guard on line 10 of scripts\/second\.demo\) after its first line \(line 9\)/);
+    assert.doesNotMatch(out, /part "one" closes a popup/, 'the first part starts at its beginning');
+    // part one fails (nothing was recorded for it to assemble) and part two
+    // never starts, yet the warning about part two is there: it came first
+    assert.notEqual(r.status, 0);
+    assert.doesNotMatch(out, /part 2\/2/);
+  });
+
+  test('--no-record skips the preflight', () => {
+    const c = copy();
+    const r = spawnSync(process.execPath, ['build.mjs', c.manifest, '--no-gate', '--no-record'], {
+      cwd: c.pipe, encoding: 'utf8', timeout: 120000, env: { ...process.env, DEMO_OUT: path.join(c.root, 'out') },
+    });
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    assert.doesNotMatch(out, /preflight/);
+    assert.match(out, /part 1\/1: one/);
+  });
+});
+
+describe('author.mjs --check sizes pauses against the measured lines', { skip: !hasFfmpeg && 'ffmpeg not installed' }, () => {
+  test('a line longer than the time before the next warns; one that fits does not', () => {
+    const dir = tempDir('pauses');
+    const cache = path.join(dir, 'tts');
+    fs.mkdirSync(cache);
+    const voice = { name: 'elevenlabs', voice: 'test-voice' };
+    const seed = (text, seconds) => ff(['-f', 'lavfi', '-i', `sine=f=300:d=${seconds}`, '-c:a', 'libmp3lame', '-q:a', '4',
+      path.join(cache, `${clipKey(voice, spokenForm(text))}.mp3`)]);
+    // the committed example: 5.8s of holds and a hover between these two lines
+    seed('This is the sample app: one heading and one line of text.', 7);
+    seed('A hover points at something without zooming in.', 2); // 4.4s before the next: fits
+    const r = runStage('author.mjs', ['--check'], { ELEVENLABS_API_KEY: 'test-key', DEMO_TTS: 'elevenlabs', DEMO_TTS_VOICE: 'test-voice', TTS_CACHE_DIR: cache });
+    assert.equal(r.code, 0, r.out); // a warning, not a failure
+    assert.match(r.out, /scripts\/grammar-tour-trace\.demo: the say on line 40 starts 1\.\d\ds before the line 34 one ends/);
+    assert.doesNotMatch(r.out, /line 43 starts|line 40 one ends/);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

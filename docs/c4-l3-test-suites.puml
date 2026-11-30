@@ -11,7 +11,7 @@ System_Ext(github_actions, "GitHub Actions", "GitHub-hosted runners. Runs the un
 Person(demo_author, "Demo author", "Developer or PM. Writes the flow in plain English or as a .demo script, points it at a deployment with a target, and builds the video: one stage at a time from a shell, or every part of a video wit...")
 Container(author, "0 · Author", "author.mjs · Node.js", "Turns an observed walk of the app into the DSL. Reads a trace — the selectors found and the wait times measured — and emits the .demo and its selector sidecar together.")
 Container(script_compiler, "1 · Script Compiler", "script.mjs · Node.js", "Compiles a .demo flow into a normal, inspectable scenario module.")
-Container(card_renderer, "8 · Card Renderer", "cards.mjs · Node.js + canvas + ffmpeg", "Renders branded intro/outro title cards, voices them with the same provider, and dissolves them on with the concat filter rather than the demuxer.")
+Container(card_renderer, "8 · Card Renderer", "cards.mjs · Node.js + canvas + ffmpeg", "Renders branded intro/outro title cards, voices them with the same provider (each voice levelled to the narration by one measured static gain), and dissolves them on with the concat filter rather t...")
 Container(narrator, "6 · Narrator", "narrate.mjs · Node.js + ffmpeg", "Voices the say-cues, trims the breath off each clip, levels every clip to a common loudness, and mixes them onto the video.")
 ContainerDb(observed_traces, "Observed traces", "scenarios/*.trace.json", "What the app actually did on a real walk: the selector each step needs, the evidence for it, and how long every wait took.")
 System_Ext(ffmpeg_ffprobe, "ffmpeg / ffprobe", "Local CLI. On PATH, or via FFMPEG / FFPROBE. Every encode, decode, probe and audio filter graph.")
