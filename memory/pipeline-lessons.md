@@ -21,6 +21,13 @@ problem. The README says what the stages are; this page says how to get a pass.
   land on a word, add up the holds and glides from the line's start. Long runs
   of hovers fall behind the voice, so hold less between them than the word
   gaps suggest.
+- **Close popups before a part's first line.** The join keeps everything from
+  just before the first word, so a close step after it shows on camera.
+- **Make a silent load a timed wait, not an ifAppears guard, so AUTO_SPEED can
+  compress it.**
+- **Don't size holds and page-load waits from another pipeline's estimates.**
+  Size them to the narration, and expect to measure speed ranges after the first
+  render.
 
 ## qa.mjs
 
@@ -41,6 +48,12 @@ problem. The README says what the stages are; this page says how to get a pass.
   the stills.
 - **A qa.mjs PASS doesn't cover loading spinners or personal data.** Only the
   visual review catches them.
+- **Changing the narration voice changes line lengths and pauses; before
+  rebuilding a published video with a new voice, expect qa sync/frozen changes
+  and check pauses between consecutive lines, since a line that runs straight
+  into the next reads as missing to the sync check.**
+- **Don't call a joined-qa FAIL a false alarm without checking.** The joined qa
+  measures speech from the audio itself.
 
 ## Zoom and cursor
 
@@ -114,6 +127,12 @@ problem. The README says what the stages are; this page says how to get a pass.
   (the real initials beside the invented name, take 6). The replacer swaps `data-name` too;
   when another app draws text from an attribute, add it to `ATTRS` in
   `textReplacer` (2026-11-08).
+- **Test the driver's visibility/overlay geometry against the live page with the
+  overlay open, not only on a synthetic page.**
+- **Before removing speed-ups to fix ghost text, find which stage made the
+  ghost.** Here it was tighten's crossfades over silent typing, not SPEEDS_MS.
+- **Narrate over long typed requests from the first take; the driver's fixed
+  typing speed leaves 7–9 s silent fails otherwise.**
 
 ## Loading
 
@@ -149,6 +168,18 @@ problem. The README says what the stages are; this page says how to get a pass.
 - **Allow for live-app variance.** On a live app, load times swing 5–10x
   between takes, and the frame count can halve. A take that aborts on a wait
   usually means the app stalled: check the app before changing the script.
+- **Before changing the audio for a 'volume drop', measure each line's loudness;
+  the drop may be silence between lines rather than a level change.**
+- **When the flow can't be walked before the take, expect the first take to fail
+  on selectors that differ at the recording width.** Probe them read-only at
+  1440×810 first.
+- **For a live third-party app with variable load times, put a line on every
+  click that loads a screen and size holds for both the fastest and slowest load
+  seen; one fix per take just moves the gap.**
+- **After a search or filter, wait on a selector that only matches the new
+  state** (for example `tbody tr:only-child`), not on rows the old results also
+  satisfy, and not on the table emptying: typing empties the table to a spinner
+  first.
 
 ## Guards
 
@@ -165,6 +196,9 @@ problem. The README says what the stages are; this page says how to get a pass.
   `AUTO_SPEED` and tighten leave minutes of a still screen (a 150s guard made
   2.5 minutes of dead air). Keep the timeout near the expected time (60s for
   an agent's answer) and cut the span with `CUTS_MS` in the manifest.
+- **Trace selectors and checks must use the invented values the target swaps in,
+  never the real ones; a check for a real number fails once replaceText swaps
+  it.**
 
 ## Red frames
 
@@ -251,6 +285,11 @@ Learned on a booking-agent video that took five takes (2026-11-17).
   Meet codes and dial-ins; avatar photos to initials), re-run the swap right
   before each capture because the app redraws and restores real titles, and
   check the saved file, not the live tab.
+- **When a live feature keeps failing, compare it against a known-good case
+  early and vary the test data (e.g. the email), not just the setup.** Don't
+  spend hours reconnecting accounts.
+- **Don't wait on exact text from an AI reply.** Wait for the answer to finish,
+  and word the narration so it is true for any reply.
 
 ## Publishing
 
@@ -297,6 +336,8 @@ Learned on a booking-agent video that took five takes (2026-11-17).
 - **A manifest `youtube.description` replaces the generated one whole,** so the
   chapters and the outro's contact line disappear. Leave it out, or write the
   chapters into it.
+- **Before publishing, confirm out/<name>.mp4 is the latest take, because builds
+  that fail qa stop before the join.**
 
 ## Music and diagrams
 
@@ -475,3 +516,15 @@ visual reviews before a PASS the user took.
 - **`cards.mjs` reads the script when its stage starts**, after compose. A card
   copy change regenerated while a build is still composing lands in that
   build; once cards has run, it needs a cards re-render (2026-11-17).
+- **After the user edits intro/outro in a trace, regenerate scripts/<name>.demo
+  from the trace before rebuilding; cards read the script, not the trace.**
+- **Open new PRs against main, not stacked on another open PR.** Otherwise CI
+  does not run, and getting checks later needs a rebase and push after the base
+  PR merges.
+- **When a check exits non-zero or prints success, verify the exit code it
+  reports is the real one, and validate written config files, since invalid JSON
+  is silently ignored.**
+- **When CI integration tests can self-skip (e.g. no ffmpeg), verify pass/skip
+  counts in the job log rather than trusting a green check.**
+- **Stop any running review before recording a new take, because the take
+  overwrites out/ files the review reads.**
