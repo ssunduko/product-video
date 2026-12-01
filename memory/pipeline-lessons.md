@@ -21,10 +21,10 @@ problem. The README says what the stages are; this page says how to get a pass.
   land on a word, add up the holds and glides from the line's start. Long runs
   of hovers fall behind the voice, so hold less between them than the word
   gaps suggest.
-- **Close popups before a part's first line.** The join keeps everything from
-  just before the first word, so a close step after it shows on camera.
 - **Make a silent load a timed wait, not an ifAppears guard, so AUTO_SPEED can
   compress it.**
+- **Close popups before a part's first line.** The join keeps everything from
+  just before the first word, so a close step after it shows on camera.
 - **Don't size holds and page-load waits from another pipeline's estimates.**
   Size them to the narration, and expect to measure speed ranges after the first
   render.
@@ -133,6 +133,18 @@ problem. The README says what the stages are; this page says how to get a pass.
   ghost.** Here it was tighten's crossfades over silent typing, not SPEEDS_MS.
 - **Narrate over long typed requests from the first take; the driver's fixed
   typing speed leaves 7–9 s silent fails otherwise.**
+- **`zoom <sel>` for a still panel.** Only clicks and `zoom` steps move the
+  camera; a hover never does. Walk a diagram or a timeline with `zoom` steps
+  (a hover with its red frame, nothing clicked in the app). A zoom region ends
+  1.6 s after its last zoom step, so to keep the camera in through a long last
+  line, `zoom` the same element again part-way through it.
+- **Zoom an app canvas with the wheel.** `park` the pointer on it, then
+  `scroll down <px>`: the wheel zooms under the pointer. A React Flow editor
+  went 100% to 61% at 360 px and to about 50% at 520 px, with no clicks and so
+  no frames on its zoom buttons.
+- **A faster pointer shortens the steps.** `CURSOR_SPEED` 1.2 made the time
+  between two lines shorter, and a hold that had been fine overlapped by 0.2 s:
+  rerun the pause check after changing the pace.
 
 ## Loading
 
@@ -180,6 +192,25 @@ problem. The README says what the stages are; this page says how to get a pass.
   state** (for example `tbody tr:only-child`), not on rows the old results also
   satisfy, and not on the table emptying: typing empties the table to a spinner
   first.
+- **A button that only shows on hover.** An "Edit" overlay on a preview can have
+  zero size until the pointer is over its container: `park` on the container,
+  then wait for the button (a take timed out waiting for it).
+- **Leaving an editor.** An editor with unsaved-changes protection raises the
+  browser's "Leave site?" check when the flow opens the next page; the driver
+  now answers only that check, with Leave. Never close an editor through its
+  own "Publish changes?" dialog on camera: it reads like a warning.
+- **Covered rows and the app's own scrolling.** The driver scrolls an element
+  into view when it is off screen or covered (a message box over a drawer's
+  last rows), after waiting up to 1 s for it to stop moving. The wait costs a
+  little on every pointer step (take 7 ran 24 s longer than take 6, partly from
+  it); hand scrolls to uncover a row are no longer needed and fought the app's
+  own scroll animation.
+- **Silent waits only fast-forward without narration.** A line spoken over a
+  load keeps the load at full speed, spinner and all: say the line after the
+  wait, over what it describes.
+- **Live lists move.** Outside calls to a test inbox push the call a take opens
+  down Call History (row 1 became row 3 between two takes). Check the row
+  before every take, and invent a number for any new caller.
 
 ## Guards
 
@@ -338,6 +369,14 @@ Learned on a booking-agent video that took five takes (2026-11-17).
   chapters into it.
 - **Before publishing, confirm out/<name>.mp4 is the latest take, because builds
   that fail qa stop before the join.**
+- **The YouTube kit.** `publish.mjs youtube <name>` (and every upload) writes
+  `out/<name>/youtube/` with everything Studio needs. A manifest's own
+  `youtube.description` keeps the chapters and the contact line after it now,
+  and a title card under 10 s is folded into the first chapter (one chapter
+  under 10 s made YouTube drop them all).
+- **The ending.** The driver takes a fresh frame at the end of a take, so a
+  closing hold on a still page is kept; tighten then trims the still tail to
+  `TIGHTEN_TAIL_S` (2.5 s by default; 3 s approved).
 
 ## Music and diagrams
 
@@ -518,9 +557,6 @@ visual reviews before a PASS the user took.
   build; once cards has run, it needs a cards re-render (2026-11-17).
 - **After the user edits intro/outro in a trace, regenerate scripts/<name>.demo
   from the trace before rebuilding; cards read the script, not the trace.**
-- **Open new PRs against main, not stacked on another open PR.** Otherwise CI
-  does not run, and getting checks later needs a rebase and push after the base
-  PR merges.
 - **When a check exits non-zero or prints success, verify the exit code it
   reports is the real one, and validate written config files, since invalid JSON
   is silently ignored.**
@@ -528,3 +564,6 @@ visual reviews before a PASS the user took.
   counts in the job log rather than trusting a green check.**
 - **Stop any running review before recording a new take, because the take
   overwrites out/ files the review reads.**
+- **Open new PRs against main, not stacked on another open PR.** Otherwise CI
+  does not run, and getting checks later needs a rebase and push after the base
+  PR merges.

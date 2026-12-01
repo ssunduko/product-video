@@ -442,6 +442,58 @@ export function forceRepaint() {
   });
 }
 
+// Runs in the page. Resolves once the element has stopped moving: its box the
+// same for 4 animation frames running, or `maxMs` gone. An app often animates a
+// scroll of its own (a timeline that expands and scrolls itself into view);
+// measured mid-animation, an element looks off screen or covered, and the
+// driver's own scroll then fights the app's (two jolts in a take, 2026-11-30).
+// Returns how long it waited, in ms.
+export function settleBox(node, maxMs = 1000) {
+  return new Promise((done) => {
+    const t0 = performance.now();
+    let last = null;
+    let same = 0;
+    const tick = () => {
+      const r = node.getBoundingClientRect();
+      const key = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+      same = key === last ? same + 1 : 0;
+      last = key;
+      const waited = performance.now() - t0;
+      if (same >= 4 || waited >= maxMs) done(Math.round(waited));
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+// Runs in the page. Whether something else is drawn over the element's centre
+// (a message box over the last rows of a list, a sticky footer): the driver then
+// scrolls it into view before pointing, as it does an element off the screen,
+// so a hover or click never lands on whatever covers it. A hit on the element,
+// inside it, or on an ancestor (an icon the pointer passes through) is not
+// covered. Off-screen elements are the driver's other check, not this one.
+export function isCovered(node) {
+  const r = node.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + Math.min(r.height / 2, 200);
+  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+  const hit = document.elementFromPoint(x, y);
+  return !!hit && hit !== node && !node.contains(hit) && !hit.contains(node);
+}
+
+// The driver's dialog handler. An editor that guards unsaved changes (a
+// beforeunload handler) raises the browser's "Leave site?" check when the flow
+// opens the next page, and the take would hang on it. Leave: a flow only looks,
+// so nothing is lost. Only that check is answered: an alert or a confirm is left
+// alone, so a script that raises one still fails rather than confirming
+// something on the user's behalf. Returns whether it answered.
+export async function leaveUnsavedGuard(dialog, log = () => {}) {
+  if (dialog.type() !== 'beforeunload') return false;
+  log('left a page that guards unsaved changes (beforeunload)');
+  await dialog.accept().catch(() => {});
+  return true;
+}
+
 // Runs in the page (puppeteer serialises it, so it must stay self-contained).
 // Shows `to` wherever the app draws `from`, in every text node, as it draws
 // and whenever it redraws. Longer `from` first, so "Pat Lane" wins over

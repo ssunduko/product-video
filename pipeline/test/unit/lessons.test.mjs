@@ -114,3 +114,14 @@ describe('lessons', () => {
     normalise(l);
   });
 });
+
+test('render writes a lesson once even when the store holds it under two keys', () => {
+  const frame = parseLessonsFile('# Lessons\n\n## Loading\n\n- **Wait on the new state.** Old text.\n');
+  const md = renderLessonsFile(frame, [
+    { section: 'Loading', order: 0, text: '**Wait on the new state.** Old text.' },
+    { section: 'Loading', text: '**Wait on the new state.** Old text.' },
+    { section: 'Loading', text: '**Something else.** More.' },
+  ]);
+  assert.equal(md.match(/Wait on the new state/g).length, 1);
+  assert.match(md, /Something else/);
+});

@@ -17,7 +17,9 @@ if (!cursorPath) throw new Error('no cursor.json found; run assemble.mjs first')
 const videoPath = path.resolve(cursorPath.replace(/\.cursor\.json$/, ''));
 const telemetry = JSON.parse(fs.readFileSync(cursorPath, 'utf8'));
 
-const clicks = telemetry.filter((s) => s.interactionType === 'click');
+// a script's `zoom` step logs a 'zoom' sample: the camera treats it as a click
+// (nothing was clicked in the app, and compose draws no ripple for it)
+const clicks = telemetry.filter((s) => s.interactionType === 'click' || s.interactionType === 'zoom');
 if (!clicks.length) throw new Error('no clicks in telemetry');
 
 // merge clicks close together (e.g. open menu + pick item) into one region.
@@ -83,10 +85,19 @@ const zoomRegions = groups.map((g, i) => ({
   mode: 'manual',
 }));
 
+// ZOOM_RAMP_MS / ZOOM_PAN_MS: how long the camera takes to zoom in or out and
+// to pan between points (compose.mjs reads them from the project's frame;
+// 500 and 700 when unset). Longer reads calmer: a zoom no longer snaps.
+const num = (k) => (process.env[k] == null || process.env[k] === '' ? null : Number(process.env[k]));
+const frame = Object.fromEntries(
+  [['rampMs', num('ZOOM_RAMP_MS')], ['panMs', num('ZOOM_PAN_MS')]].filter(([, v]) => v != null && v > 0),
+);
+const frameOrNull = Object.keys(frame).length ? frame : null;
+
 const projectPath = projectFile();
 fs.writeFileSync(
   projectPath,
-  JSON.stringify({ version: 1, videoPath, editor: { zoomRegions } }, null, 1),
+  JSON.stringify({ version: 1, videoPath, editor: { zoomRegions, ...(frameOrNull ? { frame: frameOrNull } : {}) } }, null, 1),
 );
 
 console.log(projectPath);

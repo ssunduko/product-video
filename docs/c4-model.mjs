@@ -629,7 +629,9 @@ const cPublish = mk(pkgContainers, 'container', 'Publisher', 'publish.mjs · Nod
   'records the publication in the video state and prints the Jira comment for Claude to post. subtitles writes ' +
   'a timed English .srt from the narration and card voices, snapped to the speech in the voice-only track ' +
   '(the music bed fills the pauses of the final mix); an explainer line, and each piece of a long one, is ' +
-  'placed on its spoken words from the voiceover word times.');
+  'placed on its spoken words from the voiceover word times. youtube (and every upload) writes the YouTube kit, ' +
+  'out/NAME/youtube/: the video, thumbnail, subtitles, title, description, tags, problems, metadata and a Studio ' +
+  'checklist, for an upload by hand to a channel the API cannot reach.');
 const cMemory = mk(pkgContainers, 'container', 'Memory', 'memory.mjs · store.mjs · memory-index.mjs · Node.js + @weaviate/node',
   'Bookkeeping for project memory: finds the source of each app from .env, diffs a remote listing against ' +
   'the sync lock next to the catalog (files older than the catalog are its baseline), merges new features into ' +
@@ -839,7 +841,7 @@ const aRegistry = mk(pkgAuthor, 'component', 'Selector registry', 'author.mjs ·
   'written independently, so they cannot drift apart. A step names an element defined once in the ' +
   "trace's selectors table, and a name the table lacks is an error, not a guess.");
 const aEmit = mk(pkgAuthor, 'component', 'Step emitter', 'author.mjs · emitOne()',
-  'One DSL line per trace step: say, hold, wait, type, press, click, hover, park. A waitGone pulls in the ' +
+  'One DSL line per trace step: say, hold, wait, type, press, click, hover, park, zoom. A waitGone pulls in the ' +
   'budgeter and labels the number measured or ESTIMATED, because a figure a reader trusts as measured ' +
   'when it was guessed is worse than no figure. An ifAppears becomes a short-timeout guard for UI ' +
   'that only shows up sometimes.');
@@ -906,7 +908,7 @@ const sHeader = mk(pkgScript, 'component', 'Header parser', 'script.mjs',
   'clip paths are read by cards.mjs, not the driver. An unknown directive is an error naming ' +
   'the file and line, not a silently ignored line.');
 const sBeats = mk(pkgScript, 'component', 'Beat parser', 'script.mjs',
-  'Beats of wait, click, hover, park, hold, type, press, scroll, open, login, logout, say and ' +
+  'Beats of wait, click, hover, park, zoom, hold, type, press, scroll, open, login, logout, say and ' +
   'if-appears, each becoming one step in order.');
 const sCodegen = mk(pkgScript, 'component', 'Code generator', 'script.mjs',
   'Emits a scenario module: the SEL map, run(d), and the header exports. Ordinary readable ' +
@@ -1131,7 +1133,7 @@ const dL3assemble = diagram(pkgAssemble, 'c4-l3-assembler',
 // ====================================== L3 · 4 — components: zoom projector ==
 const pkgProject = pkg(
   '3.4 — Components · Zoom Projector',
-  'Inside project.mjs. Turns click telemetry into the zoom regions the compositor animates. The ' +
+  'Inside project.mjs. Turns click telemetry (and the samples each zoom step of a script logs) into the zoom regions the compositor animates. The ' +
     'output is a hand-editable JSON project, and explicit regions always beat auto-zoom.',
 );
 
@@ -1972,6 +1974,10 @@ const pYoutube = mk(pkgPublish, 'component', 'YouTube uploader', 'videos.insert 
   'configured one, uploads the video with its full metadata, then sets the thumbnail (the designed ' +
   'PUBLISH_YOUTUBE_THUMBNAIL image, else the intro title card; a JPEG when over 2 MB). Skips a video ' +
   'already on the channel unless --replace-youtube; thumbnail sets it again later.');
+const pKit = mk(pkgPublish, 'component', 'YouTube kit', 'youtube · writeYoutubeKit',
+  'Writes out/NAME/youtube/ after every upload, or on its own: the video, the thumbnail under 2 MB, the timed ' +
+  'English subtitles, title, description (lead, chapters, contact line), tags, the Problems lines from the ' +
+  'manifest youtube.problems, metadata.json and README.md, the Studio checklist of every file and setting.');
 const pRecord = mk(pkgPublish, 'component', 'Publication record', 'memory.mjs recordVideo · video sync',
   'Records the links, Drive file id, YouTube video id and destinations in the video state (status published), posts it to the ' +
   'video thread and states it as facts in the app graph. jira records the comment Claude posted.');
@@ -1982,7 +1988,7 @@ const dL3publish = diagram(pkgPublish, 'c4-l3-publisher',
   { macro: 'Container_Boundary', name: 'Publisher' });
 {
   const vAuthor = place(dL3publish, author, 60, 40);
-  const [vPlan, vAuth, vGate, vUp, vYt, vRec] = grid(dL3publish, [pPlan, pAuth, pGate, pUpload, pYoutube, pRecord], { y: 200, cols: 3 });
+  const [vPlan, vAuth, vGate, vUp, vYt, vRec, vKit] = grid(dL3publish, [pPlan, pAuth, pGate, pUpload, pYoutube, pRecord, pKit], { y: 200, cols: 3 });
   const [vWorkP, vMemP, vDestP, vYtP, vJiraP] = column(dL3publish, [dWork, cMemory, videoDest, youtubeChannel, jiraTickets], { dy: 150 });
   link(dL3publish, pkgPublish, vAuthor, vAuth, 'Signs in once', 'CLI');
   link(dL3publish, pkgPublish, vAuthor, vGate, 'Approves, then Claude runs upload', 'CLI');
@@ -1998,6 +2004,9 @@ const dL3publish = diagram(pkgPublish, 'c4-l3-publisher',
   link(dL3publish, pkgPublish, vYt, vYtP, 'Checks the channel, then uploads to', 'HTTPS');
   link(dL3publish, pkgPublish, vYt, vRec, 'The YouTube link to');
   link(dL3publish, pkgPublish, vRec, vMemP, 'Records and syncs via', 'import + child process');
+  link(dL3publish, pkgPublish, vGate, vKit, 'After the upload, writes');
+  link(dL3publish, pkgPublish, vKit, vWorkP, 'Writes out/NAME/youtube/ in');
+  link(dL3publish, pkgPublish, vAuthor, vKit, 'Uploads by hand in YouTube Studio from', 'files');
   link(dL3publish, pkgPublish, vAuthor, vJiraP, 'Posts the links on the ticket (through Claude)', 'MCP');
 }
 

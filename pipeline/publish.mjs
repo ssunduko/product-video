@@ -20,6 +20,9 @@
 //   node publish.mjs thumbnail <name> --approved
 //                                         set (again) the title card as the thumbnail of the video on YouTube
 //   node publish.mjs subtitles <name>     write out/<name>.srt: timed English subtitles from the narration and cards
+//   node publish.mjs youtube <name>       write out/<name>/youtube/: the YouTube kit (video, thumbnail, subtitles,
+//                                         title, description, tags, problems, metadata, Studio checklist);
+//                                         upload writes it too, after every publish
 //   node publish.mjs jira <name> --ticket <KEY> --comment <id>
 //                                         record that the link was posted on the ticket
 //
@@ -109,9 +112,12 @@ export function timestamp(s) {
 
 // chapters from the section cards: 0:00 for the intro, then each section at its
 // start. YouTube shows chapters only with three or more, each 10s or longer, so
-// anything shorter returns none rather than a list YouTube ignores.
+// anything shorter returns none rather than a list YouTube ignores. An intro
+// shorter than 10s (a title card) is folded into the first section, which then
+// starts at 0:00, rather than costing the video all its chapters.
 export function chapters(sections, durationS) {
-  const list = [{ at: 0, label: 'Intro' }, ...sections.map((x) => ({ at: x.start, label: x.headline }))];
+  const secs = sections.map((x) => ({ at: x.start, label: x.headline }));
+  const list = secs.length && secs[0].at < 10 ? [{ ...secs[0], at: 0 }, ...secs.slice(1)] : [{ at: 0, label: 'Intro' }, ...secs];
   if (list.length < 3) return [];
   const ends = [...list.slice(1).map((c) => c.at), durationS ?? Infinity];
   if (list.some((c, i) => ends[i] - c.at < 10)) return [];
@@ -135,11 +141,14 @@ export function youtubeMeta(manifest, name, ctx = {}) {
   const privacy = y.privacy ?? (env.PUBLISH_YOUTUBE_PRIVACY || 'public');
   if (!['public', 'unlisted', 'private'].includes(privacy)) throw new Error(`youtube privacy "${privacy}" is not public, unlisted or private`);
   const sections = ctx.sections ?? [];
+  // the manifest's own description is the lead; the chapters and the contact
+  // line still follow it, unless it already carries chapter timestamps
+  // (it used to replace them, and they were added by hand in Studio)
   let description = y.description;
-  if (description == null) {
+  if (description == null || !/^\d+:\d{2}\s/m.test(description)) {
     const [, introSub] = cardParts(ctx.intro);
     const [, outroSub, ...contact] = cardParts(ctx.outro);
-    const lead = introSub ?? manifest.description ?? '';
+    const lead = description ?? introSub ?? manifest.description ?? '';
     const ch = chapters(sections, ctx.durationS);
     const close = outroSub ? (contact.length ? `${outroSub.replace(/[.:]$/, '')}: ${contact.join(' | ')}` : outroSub) : '';
     description = [lead, ch.length ? ch.join('\n') : '', close].filter(Boolean).join('\n\n');
@@ -571,6 +580,14 @@ async function upload(name, o) {
     });
     spawnSync(process.execPath, ['memory.mjs', 'video', 'sync', name], { cwd: HERE, stdio: 'inherit', timeout: 120000 });
   }
+  if (drive || youtube) {
+    try {
+      const kit = writeYoutubeKit(name, p.manifest, p.file);
+      console.log(`  YouTube kit: ${show(kit.dir)}`);
+    } catch (e) {
+      console.log(`  note: the YouTube kit was not written: ${e.message}`);
+    }
+  }
   const v = readJson(p.home.state, {});
   console.log(`\npublished ${name}: ${links.join('  ') || 'nothing'}  (status: ${v.status})`);
   if (errors.length) {
@@ -844,6 +861,105 @@ export function writeSubtitles(name, manifest, file) {
   return { cues: all, out, total };
 }
 
+// ---------------------------------------------------------------- YouTube kit
+
+// Everything YouTube Studio asks for, in one folder: for a channel the API cannot
+// reach (an upload by hand), or to look over before an API upload. Written to
+// out/<name>/youtube/ (gitignored) by `publish.mjs youtube <name>`, and by
+// `upload` after every publish:
+//   <name>.mp4            the video (a copy of the built output)
+//   thumbnail.png|.jpg    the thumbnail, under YouTube's 2 MB limit
+//   <name>.en.srt         English subtitles, timed (Studio: Subtitles, With timing)
+//   title.txt  description.txt  tags.txt (comma-separated, as Studio takes them)
+//   problems.txt          "m:ss question" lines for Studio's Problems field, from
+//                         the manifest's youtube.problems (one question per section card)
+//   metadata.json         every field at once
+//   README.md             the Studio checklist: what goes where, every setting
+
+// "m:ss question" lines: a string per section card in order, or
+// { question, section } / { question, at } for one placed by hand
+export function problemLines(sections, problems) {
+  if (!Array.isArray(problems) || !problems.length) return [];
+  return problems
+    .map((q, i) => (typeof q === 'string'
+      ? { at: sections[i]?.start, q }
+      : { at: q.at ?? sections[q.section ?? i]?.start, q: q.question }))
+    .filter((x) => x.at != null && x.q)
+    .map((x) => `${timestamp(x.at)} ${String(x.q).trim()}`);
+}
+
+export function studioChecklist(name, yt, files) {
+  const thumb = files.find((x) => x.startsWith('thumbnail.'));
+  return [
+    `# ${yt.title}: YouTube upload`,
+    '',
+    'Everything YouTube Studio asks for. Upload by hand: Studio > Create > Upload videos.',
+    '',
+    '## Files',
+    `- Video: \`${name}.mp4\``,
+    thumb ? `- Thumbnail: \`${thumb}\` (Details > Thumbnail > Upload file)` : '- Thumbnail: none built; Studio picks a frame',
+    files.includes(`${name}.en.srt`) ? `- Subtitles: \`${name}.en.srt\` (Subtitles > English > Upload file > With timing)` : '- Subtitles: none',
+    '',
+    '## Details',
+    '- Title: `title.txt`',
+    '- Description: `description.txt` (its chapter lines make the chapters; keep them)',
+    files.includes('problems.txt') ? '- Problems (Show more > Problems): `problems.txt`, one per line' : '- Problems: none (add youtube.problems to the manifest, one question per section card)',
+    '- Tags (Show more > Tags): `tags.txt`',
+    `- Language: ${yt.language}; caption certification: none`,
+    `- Recording date: ${yt.recordingDate ? String(yt.recordingDate).slice(0, 10) : 'leave blank'}`,
+    `- Category: ${yt.categoryId === '28' ? 'Science & Technology' : yt.categoryId}`,
+    '- Audience: No, it is not made for kids',
+    `- Altered content: ${yt.syntheticMedia ? 'Yes (an AI presenter appears)' : 'No'}`,
+    '- Comments and ratings: the channel defaults',
+    '',
+    '## Visibility',
+    `- ${yt.privacy[0].toUpperCase()}${yt.privacy.slice(1)}`,
+    '',
+    'Then send the link back, so it is recorded with the video.',
+    '',
+  ].join('\n');
+}
+
+export function writeYoutubeKit(name, manifest, file, ctx = videoContext(name, manifest, file)) {
+  const yt = youtubeMeta(manifest, name, ctx);
+  const dir = path.join(path.dirname(file), name, 'youtube');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(file, path.join(dir, `${name}.mp4`));
+  let thumb = null;
+  if (yt.thumbnail && fs.existsSync(yt.thumbnail)) {
+    const t = thumbnailFile(yt.thumbnail);
+    thumb = `thumbnail${path.extname(t.file)}`;
+    fs.copyFileSync(t.file, path.join(dir, thumb));
+  }
+  let srt = null;
+  try {
+    const { out } = writeSubtitles(name, manifest, file);
+    srt = `${name}.en.srt`;
+    fs.copyFileSync(out, path.join(dir, srt));
+  } catch (e) {
+    console.log(`  note: no subtitles in the kit: ${e.message}`);
+  }
+  const problems = problemLines(ctx.sections ?? [], manifest.youtube?.problems);
+  fs.writeFileSync(path.join(dir, 'title.txt'), yt.title + '\n');
+  fs.writeFileSync(path.join(dir, 'description.txt'), yt.description + '\n');
+  fs.writeFileSync(path.join(dir, 'tags.txt'), yt.tags.join(', ') + '\n');
+  if (problems.length) fs.writeFileSync(path.join(dir, 'problems.txt'), problems.join('\n') + '\n');
+  const meta = { ...yt, video: `${name}.mp4`, thumbnail: thumb, subtitles: srt, problems, madeForKids: false };
+  fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify(meta, null, 2) + '\n');
+  const files = fs.readdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'README.md'), studioChecklist(name, yt, files));
+  return { dir, yt, files: fs.readdirSync(dir) };
+}
+
+function youtubeKit(name) {
+  const manifest = readJson(path.join(ROOT, 'videos', `${name}.json`), null) ?? fail(`no videos/${name}.json`);
+  const file = path.resolve(ROOT, manifest.output ?? `out/${name}.mp4`);
+  if (!fs.existsSync(file)) fail(`${path.relative(ROOT, file)} does not exist: build it first`);
+  const { dir, files } = writeYoutubeKit(name, manifest, file);
+  console.log(`${name}: YouTube kit in ${show(dir)}\n  ${files.join('\n  ')}`);
+}
+
 function jira(name, o) {
   if (!o.ticket || !o.comment) fail('jira needs --ticket <KEY> and --comment <id>');
   const { v } = recordVideo(name, { type: 'jira', ticket: o.ticket, comment: String(o.comment) });
@@ -865,5 +981,6 @@ if (isMain) {
   else if (cmd === 'thumbnail' && name) await thumbnail(name, o);
   else if (cmd === 'subtitles' && name) subtitles(name);
   else if (cmd === 'jira' && name) jira(name, o);
+  else if (cmd === 'youtube' && name) youtubeKit(name);
   else fail('usage: node publish.mjs auth [youtube] | check <name> | upload <name> --approved [--replace-youtube] | thumbnail <name> --approved | subtitles <name> | jira <name> --ticket <KEY> --comment <id>');
 }

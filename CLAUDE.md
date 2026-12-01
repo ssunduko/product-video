@@ -110,3 +110,8 @@ and, when configured, the YouTube channel). Post the printed links on the
 manifest's ticket with the Atlassian tool, and record it with `publish.mjs jira
 <name> --ticket <KEY> --comment <id>`. If a destination failed, say which and
 rerun after the fix. `--replace-youtube` only on the user's word.
+Every upload also writes `out/<name>/youtube/` (`publish.mjs youtube <name>`
+alone): the YouTube kit, with the video, thumbnail, subtitles, title,
+description, tags, problems, metadata and the Studio checklist. While the
+channel is out of the API's reach, point the user at that folder for the
+upload by hand.

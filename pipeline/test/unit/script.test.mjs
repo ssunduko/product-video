@@ -95,3 +95,20 @@ describe('compileScript', () => {
     assert.match(source, /btn:Go/);
   });
 });
+
+describe('zoom', () => {
+  // a hover the camera zooms to like a click, with nothing clicked in the app
+  const src = 'selectors:\n  tree = "#tree"\n\nbeat A\n  zoom @tree\n  hold 1s\n';
+
+  test('parses to a zoom step on its selector', () => {
+    const { steps } = parseScript(src, { file: 'zoom.demo' });
+    assert.deepEqual(steps.map(({ op }) => op), ['beat', 'zoom', 'hold']);
+    assert.equal(steps[1].sel, 'tree');
+  });
+
+  test('compiles to the driver zoomSel, never a click', () => {
+    const { source } = compileScript(src, { file: 'zoom.demo' });
+    assert.match(source, /await d\.zoomSel\(SEL\.tree\);/);
+    assert.doesNotMatch(source, /clickSel/);
+  });
+});

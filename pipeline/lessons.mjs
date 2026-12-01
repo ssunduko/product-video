@@ -83,8 +83,16 @@ export function bulletLines(text, width = 80) {
 // lessons for a section the file does not have go into new sections at the end
 export function renderLessonsFile(frame, lessons) {
   const by = new Map();
+  // one bullet per section and title: a lesson approved from a session keeps its
+  // own key in the store, and once published the file's copy of it is imported
+  // under the file key too, so the same lesson arrives twice (16 bullets were
+  // written twice on 2026-11-30). The first, in file order, is kept.
+  const seen = new Set();
   for (const l of lessons) {
     const sec = l.section || 'Other';
+    const k = fileLessonKey(sec, l.text);
+    if (seen.has(k)) continue;
+    seen.add(k);
     by.set(sec, [...(by.get(sec) ?? []), l]);
   }
   for (const list of by.values()) list.sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || String(a.at ?? '').localeCompare(String(b.at ?? '')));

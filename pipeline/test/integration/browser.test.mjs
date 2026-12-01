@@ -9,7 +9,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 import { CHROME } from './helpers.mjs';
-import { frameContainer, forceRepaint } from '../../target.mjs';
+import { frameContainer, forceRepaint, leaveUnsavedGuard, isCovered, settleBox } from '../../target.mjs';
 
 const PAGE = `<!doctype html><html><body style="margin:0;font:16px sans-serif">
   <ul style="list-style:none;margin:0;padding:0;width:400px">
@@ -73,5 +73,75 @@ describe('the driver in a real browser', { skip: !CHROME && 'Chrome not found' }
     assert.equal(await page.evaluate(() => document.querySelectorAll('#__pv_repaint').length), 1, 'one pixel, reused');
     const box = await page.$eval('#__pv_repaint', (n) => { const r = n.getBoundingClientRect(); return [r.width, r.height, r.right, r.bottom, getComputedStyle(n).pointerEvents]; });
     assert.deepEqual(box, [1, 1, 1200, 900, 'none'], '1px in the bottom-right corner, never in the way of a click');
+  });
+});
+
+describe('a page that guards unsaved changes', { skip: !CHROME && 'Chrome not found' }, () => {
+  // An editor's beforeunload handler raises the browser's "Leave site?" check
+  // once the user has interacted with the page; the driver must leave, not hang.
+  test('the driver leaves it for the next page instead of hanging', async () => {
+    const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage();
+      const seen = [];
+      page.on('dialog', (d) => leaveUnsavedGuard(d, (m) => seen.push(m)));
+      await page.setContent('<!doctype html><button id="edit">Edit</button><script>addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = ""; });</script>');
+      await page.click('#edit'); // sticky activation: without it the check is skipped
+      await page.goto('data:text/html,<title>next</title>', { timeout: 10000 });
+      assert.equal(await page.title(), 'next');
+      assert.equal(seen.length, 1, 'the leave-page check was raised and answered');
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+describe('an element covered by something else', { skip: !CHROME && 'Chrome not found' }, () => {
+  // A conversation pane whose last rows sit under a message box drawn over the
+  // pane's bottom: the driver must see them as covered and scroll them out from
+  // under it (take 4 framed the message box instead of the row).
+  test('a row under the message box is covered; scrolled into view, it is not', async () => {
+    const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--force-device-scale-factor=1'] });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 800, height: 600 });
+      const rows = Array.from({ length: 30 }, (_, i) => `<div id="r${i}" style="height:40px">Row ${i}<svg id="icon${i}" width="10" height="10" style="pointer-events:none"></svg></div>`).join('');
+      await page.setContent(`<!doctype html><body style="margin:0"><div id="pane" style="position:relative;height:600px;overflow:auto">${rows}</div><div id="composer" style="position:fixed;left:0;right:0;bottom:0;height:160px;background:#fff">Write a message</div></body>`);
+      const covered = (id) => page.$eval(`#${id}`, isCovered);
+      assert.equal(await covered('r2'), false, 'a row above the message box');
+      assert.equal(await covered('r12'), true, 'a row under the message box (y 480-520)');
+      assert.equal(await covered('r25'), false, 'off the screen is the other check, not this one');
+      assert.equal(await covered('icon2'), false, 'an icon the pointer passes through is not covered');
+      await page.$eval('#r12', (n) => n.scrollIntoView({ block: 'center' }));
+      assert.equal(await covered('r12'), false, 'scrolled to the middle, it shows');
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+describe('an element the app is still scrolling', { skip: !CHROME && 'Chrome not found' }, () => {
+  // The driver measures only once an element has stopped moving, so its own
+  // scroll never fights a scroll the app is animating (two jolts in a take).
+  test('settleBox waits out a smooth scroll and returns at once for a still element', async () => {
+    const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--force-device-scale-factor=1'] });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 800, height: 600 });
+      const rows = Array.from({ length: 60 }, (_, i) => `<div id="r${i}" style="height:40px">Row ${i}</div>`).join('');
+      await page.setContent(`<!doctype html><body style="margin:0"><div id="pane" style="height:600px;overflow:auto;scroll-behavior:smooth">${rows}</div></body>`);
+      const still = await page.$eval('#r3', settleBox, 1000);
+      assert.ok(still < 400, `a still element settles at once (${still} ms)`);
+      const r = await page.$eval('#r40', (n, settle) => {
+        document.getElementById('pane').scrollTop = 1200; // animated: scroll-behavior smooth
+        const startTop = n.getBoundingClientRect().top;
+        return new Function('return ' + settle)()(n, 3000).then((ms) => ({ ms, startTop, endTop: n.getBoundingClientRect().top, scrollTop: document.getElementById('pane').scrollTop }));
+      }, settleBox.toString());
+      assert.equal(r.scrollTop, 1200, 'measured after the scroll finished');
+      assert.equal(Math.round(r.endTop), 400, 'row 40 ends 400px down (1600 - 1200)');
+      assert.notEqual(Math.round(r.startTop), Math.round(r.endTop), 'it was still moving when the wait began');
+    } finally {
+      await browser.close();
+    }
   });
 });

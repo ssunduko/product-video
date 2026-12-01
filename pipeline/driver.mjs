@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings, frameContainer, forceRepaint } from './target.mjs';
+import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings, frameContainer, forceRepaint, leaveUnsavedGuard, isCovered, settleBox } from './target.mjs';
 import { compileScript, selectorsSidecarPath } from './script.mjs';
 import { OUT } from './paths.mjs';
 
@@ -303,6 +303,10 @@ async function findAppPage() {
 const page = await findAppPage();
 await page.bringToFront();
 
+// a "Leave site?" check from an editor guarding unsaved changes is answered
+// Leave; nothing else is (leaveUnsavedGuard, target.mjs)
+page.on('dialog', (dialog) => leaveUnsavedGuard(dialog, console.log));
+
 const cdp = await page.createCDPSession();
 
 // Third-party widgets that pop up mid-take (a chat bubble, a survey) cover the
@@ -546,9 +550,11 @@ function markTarget(kind, box, start, end = null) {
   return t;
 }
 
+// CURSOR_SPEED (default 1) scales how fast the pointer glides: 1.2 is 20% quicker
+const CURSOR_SPEED = Number(process.env.CURSOR_SPEED) > 0 ? Number(process.env.CURSOR_SPEED) : 1;
 async function moveTo(x, y, cursorType = 'arrow') {
   const dist = Math.hypot(x - cursor.x, y - cursor.y);
-  const dur = Math.max(350, Math.min(1100, dist * 0.9));
+  const dur = Math.max(350, Math.min(1100, dist * 0.9)) / CURSOR_SPEED;
   const steps = Math.max(2, Math.round(dur / 33));
   const from = { ...cursor };
 
@@ -718,6 +724,8 @@ async function frameBox(el, box) {
 
 async function center(spec, timeout = 10000) {
   const el = await waitSpec(spec, timeout);
+  // let a scroll the app is animating finish before measuring (settleBox, target.mjs)
+  await el.evaluate(settleBox, 1000).catch(() => {});
   let box = await el.boundingBox();
   if (!box) throw new Error(`no box for ${spec}`);
 
@@ -726,7 +734,10 @@ async function center(spec, timeout = 10000) {
   // the take shows the page moving rather than jumping — and re-measure.
   const offscreen = box.y < 0 || box.y + box.height > VIEWPORT.height ||
     box.x < 0 || box.x + box.width > VIEWPORT.width;
-  if (offscreen) {
+  // on screen but under something else (a message box over a list's last rows):
+  // scroll it out from under, or the frame and the click land on the cover
+  const covered = !offscreen && (await el.evaluate(isCovered).catch(() => false));
+  if (offscreen || covered) {
     await el.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'smooth' }));
     log('move');
     await sleep(900);
@@ -776,6 +787,13 @@ const d = {
     const c = await center(spec);
     await moveTo(c.x, c.y, 'pointer');
     if (frame) markTarget('hover', c.frame ?? c.box, Date.now());
+  },
+  // `zoom`: a hover (red frame and all) that also logs a 'zoom' sample, which
+  // project.mjs turns into a zoom region as it does a click. Nothing is clicked
+  // in the app and compose draws no ripple: the camera moves, the page does not.
+  async zoomSel(spec) {
+    await d.hoverSel(spec);
+    log('zoom', 'pointer');
   },
   async clickSel(spec) {
     endTarget();
@@ -1091,6 +1109,10 @@ try {
 
   await run(d);
 
+  // a fresh frame at the very end: on a still page the screencast sends none
+  // during a closing hold, and assemble.mjs gives the last frame only 1.5s, so
+  // the hold after the last line would be cut short
+  await nudge();
   await sleep(500);
   await cdp.send('Page.stopScreencast').catch(() => {});
   rolling = false;

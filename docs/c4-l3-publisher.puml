@@ -21,6 +21,7 @@ Container_Boundary(publisher_2, "Publisher") {
   Component(drive_uploader, "Drive uploader", "resumable upload · 8 MB chunks", "Uploads into the destination folder as the user, or adds a new revision of the file published before so its link stays the same.")
   Component(youtube_uploader, "YouTube uploader", "videos.insert · resumable · 8 MB chunks", "Checks which channel the token signs in as (channels.list mine) and refuses unless it is the configured one, uploads the video with its full metadata, then sets the thumbnail (the designed PUBLISH_...")
   Component(publication_record, "Publication record", "memory.mjs recordVideo · video sync", "Records the links, Drive file id, YouTube video id and destinations in the video state (status published), posts it to the video thread and states it as facts in the app graph. jira records the com...")
+  Component(youtube_kit, "YouTube kit", "youtube · writeYoutubeKit", "Writes out/NAME/youtube/ after every upload, or on its own: the video, the thumbnail under 2 MB, the timed English subtitles, title, description (lead, chapters, contact line), tags, the Problems l...")
 }
 
 Rel(demo_author, google_sign_in, "Signs in once", "CLI")
@@ -37,6 +38,9 @@ Rel(google_sign_in, youtube_uploader, "Channel refresh token for")
 Rel(youtube_uploader, youtube_channel, "Checks the channel, then uploads to", "HTTPS")
 Rel(youtube_uploader, publication_record, "The YouTube link to")
 Rel(publication_record, memory, "Records and syncs via", "import + child process")
+Rel(approval_gate, youtube_kit, "After the upload, writes")
+Rel(youtube_kit, work_directory, "Writes out/NAME/youtube/ in")
+Rel(demo_author, youtube_kit, "Uploads by hand in YouTube Studio from", "files")
 Rel(demo_author, jira, "Posts the links on the ticket (through Claude)", "MCP")
 
 LAYOUT_WITH_LEGEND()

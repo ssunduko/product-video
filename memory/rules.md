@@ -65,6 +65,15 @@ publish.mjs allows, and never records a PASS.
 *Why:* the user accepted a take with its open findings and asked to publish
 it (2026-10-27).
 
+### Every published video gets its YouTube folder
+`publish.mjs upload` (or `publish.mjs youtube <name>` on its own) writes
+`out/<name>/youtube/`: the video, thumbnail, subtitles, title, description
+with chapters, tags, the Problems lines, metadata and a Studio checklist. Give
+the manifest a `youtube.problems` list (one question per section card) so the
+Problems field is filled. Point the user at that folder for the upload by hand
+while the channel is out of the API's reach.
+*Why:* the user asked for one folder with every YouTube asset (2026-11-30).
+
 ## Content
 
 ### Invent identifying details, never blur them
@@ -123,6 +132,41 @@ repo is public.
 Never "lives in" / "lives": the voice reads it as the plural of "life". Say
 "Here is where you will find …" instead. Add others here as they come up.
 
+### The narration ends on a positive affirmation
+The last spoken line of every video (before the outro card) affirms what the
+feature does for the viewer, in a positive, confident sentence ("Now you always
+know exactly what happened to every call."). Never end on a step, a click or
+an aside, and leave a short hold after it so the video does not stop
+mid-thought.
+*Why:* a take ended on a mechanical line and read as cut off; the user set this
+rule on 2026-11-30.
+
+### Never show a failed status
+No call or message on screen may show a failed status ("Failed", a red cross,
+"Not delivered", an error badge), not even in a list the flow only passes
+through. Pick a view, inbox, filter or test data where nothing has failed, or
+hide that indicator in the target if nothing else works. A failure the feature
+itself is about is the only exception, and only on the user's word.
+*Why:* a take passed a conversation list full of failed messages; the user set
+this rule on 2026-11-30.
+
+### Point only at what the line is about
+Every red frame, zoom and click serves the line being spoken. No frame, ripple
+or zoom on a control the viewer need not notice (zoom buttons, a message box,
+an empty canvas), and no click the flow does not need: zoom a still panel with
+the mouse wheel or a `zoom` step, never with clicks on the app's zoom
+buttons. A red frame on the wrong element (one that covers the row it meant,
+such as a message box) blocks the video.
+*Why:* the user flagged red frames on a zoom-out, a needless click and, twice,
+a red box on a message box as critical (2026-11-30).
+
+### A beat that moves somewhere new says where first
+When a beat opens a new place (a settings page, an inbox, a drawer), its first
+line names how the viewer gets there ("In the inbox settings, open Calling,
+then the call flow.") before it describes what is on screen.
+*Why:* the user asked for the call flow beat to open on its settings
+navigation (2026-11-30).
+
 ## Recording
 
 ### Red frames surround the text and its box, never cross them
@@ -144,3 +188,14 @@ target's `hideSelectors`. `hideSelectors` is for banners unrelated to any flow.
 Recording runs against a live account. Stop and ask before any step that sends,
 creates, edits or deletes. Never click a tracked short link, because it
 registers a real click. Open rows through a cell that isn't a link.
+
+### Transitions: calm, not slow
+The approved pace for camera moves, loads and scene changes (set in the
+manifest's `env`, since the pipeline defaults are quicker):
+`ZOOM_RAMP_MS` 880, `ZOOM_PAN_MS` 1040, `CURSOR_SPEED` 1.2,
+`CARD_SECTION_XFADE` and `CARD_XFADE` 0.8, `TIGHTEN_XFADE_S` 0.55,
+`AUTO_SPEED` 5, and about 3 s of picture after the last line
+(`TIGHTEN_TAIL_S` 3). Nothing should jump (a zoom that snaps, a page that
+flashes past) and nothing should drag.
+*Why:* the user found the defaults jarring, then a 20% slower pace too slow,
+and approved this one (2026-11-30).
