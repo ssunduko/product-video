@@ -87,8 +87,7 @@ const problems = [];
 if (gen.status !== 0) {
   problems.push(`docs/c4-model.mjs failed to generate:\n${(gen.stdout + gen.stderr).trim().split('\n').slice(-8).join('\n')}`);
 }
-// the persistence diagrams (store.mjs record types, the hooks; the vector plot
-// from the committed persistence-vectors.json: never the live store here)
+// the persistence diagram (from the store.mjs record types; never the live store)
 const pgen = spawnSync(process.execPath, [path.join(GENERATED_DIR, 'persistence-model.mjs')], { cwd: ROOT, encoding: 'utf8' });
 if (pgen.status !== 0) {
   problems.push(`docs/persistence-model.mjs failed to generate:\n${(pgen.stdout + pgen.stderr).trim().split('\n').slice(-8).join('\n')}`);

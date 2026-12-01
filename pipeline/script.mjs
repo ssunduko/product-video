@@ -337,7 +337,7 @@ export function guardsAfterFirstLine(steps) {
 // the guard's start. Flags a guard that leaves SILENT_GUARD_MS or more of its
 // timeout uncovered. Returns [{ guard, timeoutMs, silentMs }] (line numbers).
 export const SILENT_GUARD_MS = 2500; // qa.mjs warns on a still picture from 2.5s (FREEZE_WARN_S)
-const GUARD_QUICK_MS = { hover: 800, click: 800, park: 800, scroll: 600, key: 0, beat: 0 };
+const GUARD_QUICK_MS = { hover: 800, click: 800, park: 800, zoom: 800, scroll: 600, key: 0, beat: 0 };
 export function silentGuardsInScript(steps, lengthMs) {
   const out = [];
   let prev = null;
@@ -552,6 +552,12 @@ export function parseScript(src, { file = 'script' } = {}) {
         push({ op: 'park', sel: specKey(rest, 'text') });
         break;
 
+      // a hover the camera zooms to, as it does to a click, with nothing clicked
+      // in the app: for a still panel the narration walks through
+      case 'zoom':
+        push({ op: 'zoom', sel: specKey(rest, 'text') });
+        break;
+
       case 'hold':
         push({ op: 'hold', ms: parseDuration(rest, fail) });
         break;
@@ -685,6 +691,9 @@ function emitSteps(steps, indent, out) {
         break;
       case 'park':
         out.push(`${pad}await d.hoverSel(SEL.${step.sel}, { frame: false });`);
+        break;
+      case 'zoom':
+        out.push(`${pad}await d.zoomSel(SEL.${step.sel});`);
         break;
       case 'hold':
         out.push(`${pad}await d.hold(${step.ms});`);

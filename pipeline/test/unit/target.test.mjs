@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadTarget, textReplacer } from '../../target.mjs';
+import { loadTarget, textReplacer, leaveUnsavedGuard } from '../../target.mjs';
 
 const writeTarget = (cfg) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'target-'));
@@ -160,3 +160,23 @@ describe('textReplacer attributes', () => {
   });
 });
 
+describe('leaveUnsavedGuard', () => {
+  const fake = (type) => {
+    const calls = [];
+    return { calls, type: () => type, accept: async () => calls.push('accept'), dismiss: async () => calls.push('dismiss') };
+  };
+
+  test('answers the browser leave-page check with Leave', async () => {
+    const d = fake('beforeunload');
+    assert.equal(await leaveUnsavedGuard(d), true);
+    assert.deepEqual(d.calls, ['accept']);
+  });
+
+  test('leaves an alert, a confirm and a prompt alone', async () => {
+    for (const type of ['alert', 'confirm', 'prompt']) {
+      const d = fake(type);
+      assert.equal(await leaveUnsavedGuard(d), false, type);
+      assert.deepEqual(d.calls, [], type);
+    }
+  });
+});

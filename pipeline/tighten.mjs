@@ -64,12 +64,15 @@ const argv = process.argv.slice(2);
 // `keep` also sets the ceiling on the dissolve — a seam cannot be longer than
 // half the segment it lands in, so a short `keep` forces a hard cut whatever
 // `xfade` says.
+// TIGHTEN_TAIL_S and TIGHTEN_XFADE_S set the tail and the seam length from a
+// video manifest's env (build.mjs passes no flags); a flag still wins
+const envNum = (k, d) => (process.env[k] == null || process.env[k] === '' ? d : Number(process.env[k]));
 const opts = {
   min: 3.0, // shortest dead run worth acting on, seconds
   keep: 1.4, // screen time left where a dead run was
   speed: 3, // top playback rate through a dead run
-  tail: 2.5, // screen time left after the last thing that happens
-  xfade: 0.6, // seam length
+  tail: envNum('TIGHTEN_TAIL_S', 2.5), // screen time left after the last thing that happens
+  xfade: envNum('TIGHTEN_XFADE_S', 0.6), // seam length
   freeze: -50, // freezedetect noise floor, dB
   silence: -40, // silencedetect noise floor, dB
 };

@@ -51,3 +51,40 @@ test('a zoom never spans a page open, however wide ZOOM_MERGE_MS is', () => {
   assert.equal(r.length, 2);
   assert.deepEqual(r[0].focusTrack.map((p) => p.atMs), [10000, 14200]);
 });
+
+test('zoom steps make a zoom region like clicks, and close ones share it', () => {
+  const dir = tempDir('project');
+  try {
+    const cursor = path.join(dir, 'raw.mp4.cursor.json');
+    fs.writeFileSync(cursor, JSON.stringify([
+      { timeMs: 5000, cx: 0.4, cy: 0.5, interactionType: 'zoom' },
+      { timeMs: 8000, cx: 0.6, cy: 0.5, interactionType: 'zoom' },
+      { timeMs: 30000, cx: 0.5, cy: 0.5, interactionType: 'move' },
+    ]));
+    const env = { ...process.env, DEMO_OUT: dir, ZOOM_MERGE_MS: '4000' };
+    const r = spawnSync(process.execPath, ['project.mjs', cursor], { cwd: PIPELINE, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const regions = JSON.parse(fs.readFileSync(path.join(dir, 'demo.recordly'), 'utf8')).editor.zoomRegions;
+    assert.equal(regions.length, 1);
+    assert.deepEqual(regions[0].focusTrack.map((p) => p.atMs), [5000, 8000]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ZOOM_RAMP_MS and ZOOM_PAN_MS reach the project frame compose reads; unset, there is none', () => {
+  const run = (env) => {
+    const dir = tempDir('project');
+    try {
+      const cursor = path.join(dir, 'raw.mp4.cursor.json');
+      fs.writeFileSync(cursor, JSON.stringify([{ timeMs: 5000, cx: 0.5, cy: 0.5, interactionType: 'click' }, { timeMs: 9000, cx: 0.5, cy: 0.5, interactionType: 'move' }]));
+      const r = spawnSync(process.execPath, ['project.mjs', cursor], { cwd: PIPELINE, env: { ...process.env, DEMO_OUT: dir, ZOOM_RAMP_MS: '', ZOOM_PAN_MS: '', ...env }, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(fs.readFileSync(path.join(dir, 'demo.recordly'), 'utf8')).editor.frame;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  assert.equal(run({}), undefined);
+  assert.deepEqual(run({ ZOOM_RAMP_MS: '1100', ZOOM_PAN_MS: '1300' }), { rampMs: 1100, panMs: 1300 });
+});

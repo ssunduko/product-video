@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readDestinations, youtubeMeta, channelMatches, chapters, timestamp, thumbnailPath } from '../../publish.mjs';
+import { readDestinations, youtubeMeta, channelMatches, chapters, timestamp, thumbnailPath, problemLines, studioChecklist } from '../../publish.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/destinations.json'), 'utf8'));
@@ -30,6 +30,26 @@ test('timestamps and chapters: 0:00 first, three or more, each 10s or longer', (
   assert.deepEqual(chapters([{ headline: 'Only', start: 20 }], 60), []);
   assert.deepEqual(chapters([{ headline: 'A', start: 20 }, { headline: 'B', start: 25 }], 60), []);
   assert.deepEqual(chapters([{ headline: 'A', start: 20 }, { headline: 'B', start: 55 }], 60), []);
+  // a 6s title card is folded into the first section, which starts at 0:00
+  assert.deepEqual(chapters([{ headline: 'A', start: 6 }, { headline: 'B', start: 24 }, { headline: 'C', start: 66 }], 100), ['0:00 A', '0:24 B', '1:06 C']);
+});
+
+test('a manifest description keeps the chapters and the contact line after it', () => {
+  const ctx = { intro: 'T | Sub', outro: 'Thanks | Reach out | help@example.com', sections: [{ headline: 'A', start: 12 }, { headline: 'B', start: 40 }], durationS: 90 };
+  const y = youtubeMeta({ title: 'T', youtube: { description: 'Own lead.' } }, 'acme', { env: {}, ...ctx });
+  assert.equal(y.description, 'Own lead.\n\n0:00 Intro\n0:12 A\n0:40 B\n\nReach out: help@example.com');
+  // one that already has its chapters is left as it is
+  const own = youtubeMeta({ title: 'T', youtube: { description: 'Lead\n0:00 Start\n0:30 More' } }, 'acme', { env: {}, ...ctx });
+  assert.equal(own.description, 'Lead\n0:00 Start\n0:30 More');
+});
+
+test('the YouTube kit: Problems lines from the section cards, and the Studio checklist', () => {
+  const sections = [{ headline: 'A', start: 6 }, { headline: 'B', start: 24.7 }];
+  assert.deepEqual(problemLines(sections, ['How do I A?', 'Why B?']), ['0:06 How do I A?', '0:24 Why B?']);
+  assert.deepEqual(problemLines(sections, [{ question: 'Late one?', at: 70 }]), ['1:10 Late one?']);
+  assert.deepEqual(problemLines(sections, undefined), []);
+  const md = studioChecklist('acme', { title: 'Acme', language: 'en', categoryId: '28', privacy: 'public', syntheticMedia: false, recordingDate: '2026-11-30T10:00:00Z' }, ['acme.mp4', 'thumbnail.png', 'acme.en.srt', 'problems.txt']);
+  for (const want of ['`acme.mp4`', '`thumbnail.png`', '`acme.en.srt`', '`problems.txt`', 'Science & Technology', 'not made for kids', 'Altered content: No', 'Recording date: 2026-11-30', '- Public']) assert.ok(md.includes(want), want);
 });
 
 test('youtube metadata is built from the cards when the manifest sets none', () => {

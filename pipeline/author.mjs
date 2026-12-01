@@ -219,6 +219,7 @@ export function demoFromTrace(trace) {
         case 'click':
         case 'hover':
         case 'park':
+        case 'zoom':
           beatLines.push(`  ${step.op} ${ref(step)}`);
           clock += 800;
           break;
@@ -472,7 +473,7 @@ export function realValueWarnings() {
 // it has none (that pair is not checked). Returns [{ line, next, gapMs, kind }].
 export const LONG_GAP_MS = 3000;
 export const OVERLAP_TOLERANCE_MS = 80;
-const QUICK_MS = { hover: 800, click: 800, park: 800, scroll: 600, key: 0, beat: 0 };
+const QUICK_MS = { hover: 800, click: 800, park: 800, zoom: 800, scroll: 600, key: 0, beat: 0 };
 export function pauseHazards(steps, lengthMs) {
   const out = [];
   let prev = null;
