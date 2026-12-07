@@ -12,7 +12,7 @@ ContainerDb(work_directory, "Work directory", "out/ · out/{video}/{part}/", "On
 System_Ext(ffmpeg_ffprobe, "ffmpeg / ffprobe", "Local CLI. On PATH, or via FFMPEG / FFPROBE. Every encode, decode, probe and audio filter graph.")
 
 Container_Boundary(b_still_inserter_2, "8b · Still Inserter") {
-  Component(scheduler, "Scheduler", "inserts.mjs insertSchedule", "From cards/sections.json: the end of the named card to the start of the next, or to the outro.")
+  Component(scheduler, "Scheduler", "inserts.mjs insertSchedule", "From cards/sections.json: the end of the named card (plus afterS, when the take plays live first) to the start of the next, or to the outro.")
   Component(window_finder, "Window finder", "inserts.mjs findWindowRect", "Reads one frame of the carded video and finds the app window as everything that is not the brand background, so padding, corners and shadow match whatever compose drew.")
   Component(plate_painter, "Plate painter", "@napi-rs/canvas", "Fits the image inside the window, letterboxed with its own edge colour, clipped to rounded corners, with the red frame in the highlight colour when the spec gives one.")
   Component(overlay, "Overlay", "ffmpeg overlay + alpha fade", "Lays a still of the card under its own dissolve, overlays each full-frame plate for its slot (dissolving in over the card, over the plate before, and out over the next card), and copies the audio.")

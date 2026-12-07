@@ -6524,7 +6524,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: music.mjs · Node.js + ffmpeg\n\nOptional, per video: after the join, mixes a background bed under the whole video, synthesized by a vendored audio engine (MIT) in one of its styles or levelled from a music file. Finds the speech by measurement, ducks the bed under it, holds it a set distance under the voice and limits the mix."
+              "documentation": "Technology: music.mjs · Node.js + ffmpeg\n\nOptional, per video: after the join, mixes a background bed under the whole video, synthesized by a vendored audio engine (MIT) in one of its styles or levelled from a music file. Finds the speech by measurement, ducks the bed under it, holds it a set distance under the voice and limits the mix. Keeps the video as it was, voice only, beside the output (NAME.nomusic.mp4) for the subtitles."
             },
             {
               "_type": "UMLClass",
@@ -6572,7 +6572,7 @@
               "stereotype": {
                 "$ref": "c4-st-0007"
               },
-              "documentation": "Technology: publish.mjs · Node.js + Google Drive API + YouTube Data API\n\nPublishes a finished video after final approval: only a video whose state is done, and only with --approved. Uploads it to each app destination: the Drive folder (a new revision when it was published before, so the link stays) and the YouTube channel (once; a new video only with --replace-youtube), records the publication in the video state and prints the Jira comment for Claude to post. subtitles writes a timed English .srt from the narration and card voices, snapped to the speech in the voice-only track (the music bed fills the pauses of the final mix); an explainer line, and each piece of a long one, is placed on its spoken words from the voiceover word times. youtube (and every upload) writes the YouTube kit, out/NAME/youtube/: the video, thumbnail, subtitles, title, description, tags, problems, metadata and a Studio checklist, for an upload by hand to a channel the API cannot reach."
+              "documentation": "Technology: publish.mjs · Node.js + Google Drive API + YouTube Data API\n\nPublishes a finished video after final approval: only a video whose state is done, and only with --approved. Uploads it to each app destination: the Drive folder (a new revision when it was published before, so the link stays) and the YouTube channel (once; a new video only with --replace-youtube), records the publication in the video state and prints the Jira comment for Claude to post. subtitles writes a timed English .srt from the narration and card voices, snapped to the speech in the voice-only track (the music bed fills the pauses of the final mix); an explainer line, and each piece of a long one, is placed on its spoken words from the voiceover word times; each part of a joined video is placed where build.json says the join put it, as are the chapters. youtube (and every upload) writes the YouTube kit, out/NAME/youtube/: the video, thumbnail, subtitles, title, description, tags, problems, metadata and a Studio checklist, for an upload by hand to a channel the API cannot reach."
             },
             {
               "_type": "UMLClass",
@@ -43248,7 +43248,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: ffmpeg concat demuxer\n\nA file and duration pair per frame, with the last frame repeated so its duration is honoured. Paths go in with forward slashes because the demuxer treats a backslash as an escape."
+              "documentation": "Technology: ffmpeg concat demuxer\n\nA file and duration pair per frame, with the last frame repeated so its duration is honoured. After a cut at the start the first kept frame is held from 0, so the picture keeps the clock the cursor, red frames and cues count on (it ran 0.48s ahead of them once). Paths go in with forward slashes because the demuxer treats a backslash as an escape."
             },
             {
               "_type": "UMLClass",
@@ -43272,7 +43272,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: assemble.mjs\n\nNormalises pointer samples to 0..1 of the viewport, drops what fell inside a cut, and warps the rest. Nothing surviving is an error, because a silent empty cursor track is worse. The element boxes go through the same warp into highlights.json, a hover capped at HIGHLIGHT_HOLD_MS and a click ended at its release."
+              "documentation": "Technology: assemble.mjs\n\nNormalises pointer samples to 0..1 of the viewport, drops what fell inside a cut, and warps the rest. Nothing surviving is an error, because a silent empty cursor track is worse. The element boxes go through the same warp into highlights.json, a hover capped at HIGHLIGHT_HOLD_MS and a click ended at its release, at least 600ms long by starting earlier; HIGHLIGHT_SKIP_MS drops named ones."
             },
             {
               "_type": "UMLClass",
@@ -69506,7 +69506,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: inserts.mjs insertSchedule\n\nFrom cards/sections.json: the end of the named card to the start of the next, or to the outro. Splits that span between the images by share. Refuses an unknown section or a span too short to fade in and out."
+              "documentation": "Technology: inserts.mjs insertSchedule\n\nFrom cards/sections.json: the end of the named card (plus afterS, when the take plays live first) to the start of the next, or to the outro. Splits that span between the images by share; after live footage the first image fades in over the take, with no card still under it. With forS the images end that long after they start and the last fades out over the take, which plays live again; each insert dissolves on its own. Refuses an unknown section, an afterS that is not a number of seconds of 0 or more, a forS that is not above 0, or a span too short to fade in and out."
             },
             {
               "_type": "UMLClass",
@@ -82010,7 +82010,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: ffmpeg amix + alimiter\n\nSets the bed a fixed distance under the measured voice, mixes it in, limits peaks and copies the video."
+              "documentation": "Technology: ffmpeg amix + alimiter\n\nSets the bed a fixed distance under the measured voice, mixes it in, limits peaks and copies the video; keeps the voice-only input beside the output."
             },
             {
               "_type": "UMLClassDiagram",
@@ -90432,7 +90432,7 @@
               "stereotype": {
                 "$ref": "c4-st-0009"
               },
-              "documentation": "Technology: build.json\n\nThe trims and every verdict, beside the parts."
+              "documentation": "Technology: build.json\n\nThe trims (startS..endS on each part clock), where each part starts in the joined video (atS), the join crossfade and every verdict, beside the parts."
             },
             {
               "_type": "UMLClass",

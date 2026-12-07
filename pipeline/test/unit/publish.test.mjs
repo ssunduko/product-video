@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readDestinations, youtubeMeta, channelMatches, chapters, timestamp, thumbnailPath, problemLines, studioChecklist } from '../../publish.mjs';
+import { readDestinations, youtubeMeta, channelMatches, chapters, timestamp, thumbnailPath, problemLines, studioChecklist, partPlacement } from '../../publish.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/destinations.json'), 'utf8'));
@@ -169,4 +169,19 @@ test('subtitles: a long line with word times is split on its words, not by text 
   const subs = buildSubtitles({ cues, introS: 0, totalS: 8, speech: [[1.3, 2.2], [4.4, 5]] });
   assert.equal(subs[0].start, 1);
   assert.equal(subs[1].start, 4.4);
+});
+
+test('partPlacement: each part starts where the kept parts before it end, less a crossfade each', () => {
+  // build.mjs trims each part to startS..endS on its own clock and crossfades the joins
+  const placed = partPlacement([
+    { part: 'overview', startS: 0, endS: 33.774 },
+    { part: 'tour', startS: 0.455, endS: 190.75 },
+    { part: 'extra', startS: 2, endS: 12 },
+  ], 0.75);
+  assert.deepEqual(placed.map((p) => +p.atS.toFixed(3)), [0, 33.024, 33.024 + 190.295 - 0.75]);
+  // a tour time t is at atS + t - startS on the joined video
+  assert.equal(+(placed[1].atS + 10 - placed[1].startS).toFixed(3), 42.569);
+  // a recorded atS (newer build.json) wins over the computed one
+  assert.equal(partPlacement([{ startS: 0, endS: 5 }, { startS: 0, endS: 5, atS: 4.5 }])[1].atS, 4.5);
+  assert.equal(partPlacement([{ endS: 5 }])[0].startS, 0, 'a missing startS is 0');
 });

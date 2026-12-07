@@ -604,7 +604,7 @@ const cMusic = mk(pkgContainers, 'container', '10 · Music Mixer', 'music.mjs ·
   'Optional, per video: after the join, mixes a background bed under the whole video, synthesized by ' +
   'a vendored audio engine (MIT) in one of its styles or levelled from a music file. Finds the ' +
   'speech by measurement, ducks the bed under it, holds it a set distance under the voice and limits ' +
-  'the mix.');
+  'the mix. Keeps the video as it was, voice only, beside the output (NAME.nomusic.mp4) for the subtitles.');
 const cQa = mk(pkgContainers, 'container', '9 · Quality Gate', 'qa.mjs · Node.js + ffmpeg',
   'Measures what a viewer notices and a stage only warns about: two narration lines at once, a ' +
   'line off its cue, dead air, a frozen or loading screen, black frames, mismatched streams, ' +
@@ -629,7 +629,8 @@ const cPublish = mk(pkgContainers, 'container', 'Publisher', 'publish.mjs · Nod
   'records the publication in the video state and prints the Jira comment for Claude to post. subtitles writes ' +
   'a timed English .srt from the narration and card voices, snapped to the speech in the voice-only track ' +
   '(the music bed fills the pauses of the final mix); an explainer line, and each piece of a long one, is ' +
-  'placed on its spoken words from the voiceover word times. youtube (and every upload) writes the YouTube kit, ' +
+  'placed on its spoken words from the voiceover word times; each part of a joined video is placed where ' +
+  'build.json says the join put it, as are the chapters. youtube (and every upload) writes the YouTube kit, ' +
   'out/NAME/youtube/: the video, thumbnail, subtitles, title, description, tags, problems, metadata and a Studio ' +
   'checklist, for an upload by hand to a channel the API cannot reach.');
 const cMemory = mk(pkgContainers, 'container', 'Memory', 'memory.mjs · store.mjs · memory-index.mjs · Node.js + @weaviate/node',
@@ -1085,6 +1086,8 @@ const aGaps = mk(pkgAssemble, 'component', 'Gap reporter', 'assemble.mjs',
   'freezes, so they are the candidates for the next cut.');
 const aList = mk(pkgAssemble, 'component', 'Concat list writer', 'ffmpeg concat demuxer',
   'A file and duration pair per frame, with the last frame repeated so its duration is honoured. ' +
+  'After a cut at the start the first kept frame is held from 0, so the picture keeps the clock ' +
+  'the cursor, red frames and cues count on (it ran 0.48s ahead of them once). ' +
   'Paths go in with forward slashes because the demuxer treats a backslash as an escape.');
 const aEncode = mk(pkgAssemble, 'component', 'Encoder', 'ffmpeg libx264',
   'Scales to 1920x1080 with lanczos at 60fps, CRF 18.');
@@ -1092,7 +1095,7 @@ const aTelemetry = mk(pkgAssemble, 'component', 'Telemetry mapper', 'assemble.mj
   'Normalises pointer samples to 0..1 of the viewport, drops what fell inside a cut, and warps ' +
   'the rest. Nothing surviving is an error, because a silent empty cursor track is worse. The ' +
   'element boxes go through the same warp into highlights.json, a hover capped at HIGHLIGHT_HOLD_MS ' +
-  'and a click ended at its release.');
+  'and a click ended at its release, at least 600ms long by starting earlier; HIGHLIGHT_SKIP_MS drops named ones.');
 const aCues = mk(pkgAssemble, 'component', 'Cue mapper', 'assemble.mjs',
   'The identical filter and warp for narration cues, and it reports how many were dropped inside ' +
   'cuts. Doing this anywhere else silently desyncs the voiceover from the picture.');
@@ -1486,9 +1489,12 @@ const pkgInserts = pkg(
     're-render that moves a card moves the stills with it.',
 );
 const iSchedule = mk(pkgInserts, 'component', 'Scheduler', 'inserts.mjs insertSchedule',
-  'From cards/sections.json: the end of the named card to the start of the next, or to the outro. ' +
-  'Splits that span between the images by share. Refuses an unknown section or a span too short ' +
-  'to fade in and out.');
+  'From cards/sections.json: the end of the named card (plus afterS, when the take plays live first) ' +
+  'to the start of the next, or to the outro. Splits that span between the images by share; after ' +
+  'live footage the first image fades in over the take, with no card still under it. With forS the ' +
+  'images end that long after they start and the last fades out over the take, which plays live again; ' +
+  'each insert dissolves on its own. Refuses an ' +
+  'unknown section, an afterS that is not a number of seconds of 0 or more, a forS that is not above 0, or a span too short to fade in and out.');
 const iWindow = mk(pkgInserts, 'component', 'Window finder', 'inserts.mjs findWindowRect',
   'Reads one frame of the carded video and finds the app window as everything that is not the ' +
   'brand background, so padding, corners and shadow match whatever compose drew.');
@@ -1674,7 +1680,8 @@ const mEngine = mk(pkgMusic, 'component', 'Synthesis engine', 'vendor/music-engi
   'Renders the bed in one of five styles, deterministic from a seed, or levels a file to the same ' +
   'loudness; ducks it 8 dB under the speech spans.');
 const mMix = mk(pkgMusic, 'component', 'Mixer', 'ffmpeg amix + alimiter',
-  'Sets the bed a fixed distance under the measured voice, mixes it in, limits peaks and copies the video.');
+  'Sets the bed a fixed distance under the measured voice, mixes it in, limits peaks and copies the video; ' +
+  'keeps the voice-only input beside the output.');
 const dL3music = diagram(pkgMusic, 'c4-l3-music-mixer',
   'C4-L3 — Components · Music Mixer (music.mjs)',
   'Level 3, container "10 · Music Mixer".',
@@ -1793,7 +1800,8 @@ const bState = mk(pkgBuild, 'component', 'Video state recorder', 'memory.mjs rec
   'On every way a build ends (built, failed the quality gate, failed outright) records the outcome, ' +
   'scope and qa counts in the video state file next to its page, and mirrors it to the shared store.');
 const bReport = mk(pkgBuild, 'component', 'Build report', 'build.json',
-  'The trims and every verdict, beside the parts.');
+  'The trims (startS..endS on each part clock), where each part starts in the joined video (atS), ' +
+  'the join crossfade and every verdict, beside the parts.');
 const bJournal = mk(pkgBuild, 'component', 'Run journal', 'runlog.mjs · run.json · run.lock · resume',
   'Every step goes through it: its inputs (arguments, env, files given, the previous step outputs), the ' +
   'files it wrote and how it ended. A lock stops two builds of one video; a lock whose process is gone ' +

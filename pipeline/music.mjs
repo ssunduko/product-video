@@ -150,6 +150,10 @@ export async function addMusic({ video, output, spec }) {
     '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp,
   ], { stdio: 'inherit' });
   if (r.status !== 0) throw new Error('music: ffmpeg mix failed');
+  // keep the voice alone beside the output: under the bed the pauses between
+  // lines are no longer silent, and publish.mjs times the subtitles on them
+  const voiceOnly = output.replace(/\.mp4$/, '.nomusic.mp4');
+  if (path.resolve(voiceOnly) !== path.resolve(video)) fs.copyFileSync(video, voiceOnly);
   fs.renameSync(tmp, output);
   const what = m.src ? `file ${m.src}` : `style ${m.style}`;
   console.log(`music: ${what}, volume ${m.volume}, ${voice.length} speech span(s), voice ${voiceLufs.toFixed(1)} LUFS, bed ${m.underDb} dB under (gain ${gainDb.toFixed(1)} dB)`);

@@ -86,6 +86,48 @@ describe('inserts.mjs', { skip: !hasFfmpeg && 'ffmpeg not found' }, () => {
     assert.ok(isBlue(pixel(out, 6.5, 20, 20)));
   });
 
+  test('afterS: the take plays live first, then the screenshot fills the rest of the section', () => {
+    const shot = path.join(dir, 'shot-after.png');
+    ff(['-f', 'lavfi', '-i', 'color=c=0x00aa00:s=800x450:d=1', '-frames:v', '1', shot]);
+    const out = path.join(dir, 'after.mp4');
+    const spec = [{ section: 'First', afterS: 2, images: [{ file: shot }] }];
+    const r = runStage('inserts.mjs', ['--video', carded, '-o', out, '--spec', JSON.stringify(spec)]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /-> 6\.50-9\.\d+s/);
+    assert.ok(Math.abs(durationS(out) - SECONDS) < 0.1);
+    // the card plays untouched, then the take (light window) for afterS ...
+    assert.ok(isRed(pixel(out, 3, 20, 20)));
+    assert.ok(isLight(pixel(out, 5.5, W / 2, H / 2)), 'the take shows before afterS');
+    // ... then the screenshot in the window, until the next card
+    const centre = pixel(out, 8, W / 2, H / 2);
+    assert.ok(centre[1] > 120 && centre[0] < 60 && centre[2] < 60, `centre ${centre}`);
+    assert.ok(isRed(pixel(out, 10.5, 20, 20)));
+  });
+
+  test('two inserts in one part: forS hands back to the take, each dissolves on its own', () => {
+    const green = path.join(dir, 'shot-green.png');
+    const magenta = path.join(dir, 'shot-magenta.png');
+    ff(['-f', 'lavfi', '-i', 'color=c=0x00aa00:s=800x450:d=1', '-frames:v', '1', green]);
+    ff(['-f', 'lavfi', '-i', 'color=c=0xaa00aa:s=800x450:d=1', '-frames:v', '1', magenta]);
+    const out = path.join(dir, 'two.mp4');
+    const spec = [
+      { section: 'First', afterS: 0.5, forS: 1.5, images: [{ file: green }] },
+      { section: 'Second', forS: 1.5, images: [{ file: magenta }] },
+    ];
+    const r = runStage('inserts.mjs', ['--video', carded, '-o', out, '--spec', JSON.stringify(spec)]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /shot-green\.png -> 5\.00-6\.90s/);
+    assert.ok(Math.abs(durationS(out) - SECONDS) < 0.1);
+    const isGreen = (p) => p[1] > 120 && p[0] < 60 && p[2] < 60;
+    assert.ok(isGreen(pixel(out, 5.8, W / 2, H / 2)), 'the first screenshot for its forS');
+    // then the take again, well before the next card
+    for (const t of [7.2, 8.0, 8.8]) assert.ok(isLight(pixel(out, t, W / 2, H / 2)), `take at ${t}s`);
+    // the second insert, after its own card, then the take once more
+    const m = pixel(out, 12.4, W / 2, H / 2);
+    assert.ok(m[0] > 120 && m[2] > 120 && m[1] < 60, `second screenshot at 12.4s: ${m}`);
+    assert.ok(isLight(pixel(out, 13.7, W / 2, H / 2)), 'take after the second');
+  });
+
   test('refuses a section that has no card', () => {
     const r = runStage('inserts.mjs', ['--video', carded, '-o', path.join(dir, 'x.mp4'), '--spec', JSON.stringify([{ section: 'Nope', images: [{ diagram }] }])]);
     assert.notEqual(r.code, 0);

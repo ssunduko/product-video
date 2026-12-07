@@ -6,6 +6,8 @@
 //
 // The spec is the manifest part's "inserts" array (build.mjs passes it):
 //   [{ "section": "<card headline>",            // after this card ...
+//      "afterS": 6,                              // optional: the take plays live this long first
+//      "forS": 5,                                // optional: the images show this long, then the take plays live again
 //      "images": [                               // ... until the next card (or the outro)
 //        { "file": "out/<name>/stills/a.jpg",    // relative to the repo root
 //          "frame": [x, y, w, h],                // optional red frame round this box (image px; drawn 6px outside it)
@@ -43,12 +45,23 @@ export const INSERTED = 'final-narrated-tight-carded-inserted.mp4';
 // ---- pure helpers (unit tested) ----
 
 // When each image shows: from the end of the named section's card to the start
-// of the next card, or to `endS` (the outro's start) when it is the last.
+// of the next card, or to `endS` (the outro's start) when it is the last. With
+// `afterS`, the take plays live for that long after the card and the images fill
+// the rest of the section (the first then dissolves in over the take). With
+// `forS`, the images show for that long and the take plays live again after
+// them, up to the next card (the last then dissolves out over the take).
 export function insertSchedule(spans, insert, endS) {
   const i = spans.findIndex((s) => s.headline === insert.section);
   if (i < 0) throw new Error(`inserts: no section card "${insert.section}" (cards: ${spans.map((s) => s.headline).join(', ')})`);
-  const from = spans[i].end;
-  const to = i + 1 < spans.length ? spans[i + 1].start : endS;
+  const afterS = insert.afterS ?? 0;
+  if (!(typeof afterS === 'number' && afterS >= 0)) throw new Error(`inserts: section "${insert.section}" afterS must be a number of seconds >= 0`);
+  const from = spans[i].end + afterS;
+  const cardAt = i + 1 < spans.length ? spans[i + 1].start : endS;
+  const forS = insert.forS;
+  if (forS != null && !(typeof forS === 'number' && forS > 0)) throw new Error(`inserts: section "${insert.section}" forS must be a number of seconds > 0`);
+  // live again only when there is room for the dissolve back before the card
+  const beforeLive = forS != null && from + forS + FADE_S < cardAt;
+  const to = beforeLive ? from + forS : cardAt;
   if (!(to - from > 2 * FADE_S)) throw new Error(`inserts: section "${insert.section}" leaves no room (${from.toFixed(2)}-${to.toFixed(2)}s)`);
   const images = insert.images ?? [];
   if (!images.length) throw new Error(`inserts: section "${insert.section}" has no images`);
@@ -58,7 +71,14 @@ export function insertSchedule(spans, insert, endS) {
   let t = from;
   return images.map((im, k) => {
     const d = ((to - from) * shares[k]) / sum;
-    const slot = { ...im, startS: t, endS: k === images.length - 1 ? to : t + d };
+    const last = k === images.length - 1;
+    const slot = {
+      ...im,
+      startS: t,
+      endS: last ? to : t + d,
+      ...(afterS > 0 && k === 0 && { afterLive: true }),
+      ...(beforeLive && last && { beforeLive: true }),
+    };
     t += d;
     return slot;
   });
@@ -87,16 +107,19 @@ function readDiagram(file) {
 // plate dissolves in over that; each later plate dissolves over the one before,
 // which stays fully up until it is covered; the last dissolves out over a still
 // of the next card for the length of that card's dissolve in. Plates are full
-// frames, so these are true card-to-screenshot dissolves.
+// frames, so these are true card-to-screenshot dissolves. A first plate that
+// follows live footage (`afterLive`) dissolves in over the take instead.
 export function overlayTimes(slots, xf = CARD_XF) {
   return slots.map((s, k) => {
-    const first = k === 0;
+    const first = k === 0 && !s.afterLive;
     const last = k === slots.length - 1;
+    // the last one dissolves out over the next card, or over the take when it plays live again
+    const outXf = s.beforeLive ? FADE_S : xf;
     return {
       from: first ? s.startS - xf : s.startS,
-      to: last ? s.endS + xf : s.endS + FADE_S,
+      to: last ? s.endS + outXf : s.endS + FADE_S,
       fadeIn: first ? xf : FADE_S,
-      fadeOut: last ? xf : 0,
+      fadeOut: last ? outXf : 0,
     };
   });
 }
@@ -107,8 +130,10 @@ export function cardHolds(slots, xf = CARD_XF) {
   const a = slots[0];
   const z = slots[slots.length - 1];
   return [
-    { from: a.startS - xf, to: a.startS, grabS: a.startS - xf - 0.1 },
-    { from: z.endS, to: z.endS + xf, grabS: z.endS + xf + 0.1 },
+    // no card still under the first dissolve when the take plays live before it
+    ...(a.afterLive ? [] : [{ from: a.startS - xf, to: a.startS, grabS: a.startS - xf - 0.1 }]),
+    // and none under the last when the take plays live after it
+    ...(z.beforeLive ? [] : [{ from: z.endS, to: z.endS + xf, grabS: z.endS + xf + 0.1 }]),
   ];
 }
 
@@ -236,7 +261,9 @@ async function main(argv) {
       im.file = path.relative(ROOT, out);
     }
   }
-  const slots = expanded.flatMap((ins) => insertSchedule(spans, ins, endS));
+  // each insert dissolves in and out on its own: its first and last images, its card stills
+  const groups = expanded.map((ins) => insertSchedule(spans, ins, endS));
+  const slots = groups.flat();
   for (const s of slots) if (!fs.existsSync(path.resolve(ROOT, s.file))) throw new Error(`inserts: no image ${s.file}`);
 
   const inputs = ['-i', video];
@@ -253,14 +280,14 @@ async function main(argv) {
     last = `o${n}`;
   };
   // the card stills under the first and last dissolves
-  for (const [k, h] of cardHolds(slots).entries()) {
+  for (const [k, h] of groups.flatMap((g) => cardHolds(g)).entries()) {
     const still = path.join(plateDir, `card-${k + 1}.png`);
     const c = createCanvas(v.width, v.height);
     c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(grabFrame(video, h.grabS, v.width, v.height)), v.width, v.height), 0, 0);
     fs.writeFileSync(still, c.toBuffer('image/png'));
     layer(still, h.from, h.to, []);
   }
-  const times = overlayTimes(slots);
+  const times = groups.flatMap((g) => overlayTimes(g));
   for (const [k, s] of slots.entries()) {
     const frame = grabFrame(video, s.startS + FADE_S, v.width, v.height);
     const win = findWindowRect(frame, v.width, v.height);
