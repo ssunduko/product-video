@@ -179,16 +179,32 @@ export function thumbnailPath(template, name) {
   return t ? path.resolve(ROOT, t.replaceAll('<name>', name)) : null;
 }
 
+// where each part sits in the joined video. build.mjs keeps each part from
+// startS to endS (on the part's own clock) and crossfades every join by
+// crossfadeS, so a part starts where the kept length of the parts before it
+// ends, less one crossfade each. A part time t is at atS + t - startS joined.
+// build.json records atS; older records are placed from their trims.
+export function partPlacement(parts, xf = 0.75) {
+  let at = 0;
+  return parts.map((p) => {
+    const startS = p.startS ?? 0;
+    const r = { ...p, startS, atS: p.atS ?? at };
+    at = r.atS + (p.endS - startS) - xf;
+    return r;
+  });
+}
+
 // what the built video says about itself: its first part's intro and outro card
 // copy, the section cards of every part placed on the joined timeline, the
 // intro title card image and when it was built
 export function videoContext(name, manifest, file) {
   const build = readJson(path.join(path.dirname(file), name, 'build.json'), null);
-  const parts = build?.parts ?? [];
+  const parts = partPlacement(build?.parts ?? [], build?.crossfadeS ?? manifest.crossfadeS ?? 0.75);
   const sections = [];
   for (const part of parts) {
     const s = readJson(path.join(path.dirname(part.file), 'cards', 'sections.json'), null);
-    for (const x of s?.spans ?? []) sections.push({ headline: x.headline, start: (part.startS ?? 0) + x.start });
+    // a card the join trimmed into starts with what is left of it
+    for (const x of s?.spans ?? []) if ((x.end ?? Infinity) > part.startS) sections.push({ headline: x.headline, start: part.atS + Math.max(x.start, part.startS) - part.startS });
   }
   let intro = null;
   let outro = null;
@@ -218,7 +234,7 @@ export function videoContext(name, manifest, file) {
     outro,
     avatar,
     sections,
-    durationS: parts.length ? parts[parts.length - 1].endS : undefined,
+    durationS: parts.length ? parts.at(-1).atS + parts.at(-1).endS - parts.at(-1).startS : undefined,
     recordedAt: build?.builtAt ?? null,
     thumbnail: thumbnail && fs.existsSync(thumbnail) ? thumbnail : null,
   };
@@ -815,7 +831,7 @@ export function writeSubtitles(name, manifest, file) {
   const voiceOnly = file.replace(/\.mp4$/, '.nomusic.mp4');
   const { spans: speech, total } = speechSpans(fs.existsSync(voiceOnly) ? voiceOnly : file);
   const all = [];
-  for (const [i, part] of build.parts.entries()) {
+  for (const [i, part] of partPlacement(build.parts, build.crossfadeS ?? manifest.crossfadeS ?? 0.75).entries()) {
     const dir = path.dirname(part.file);
     // an explainer part's cues are its voiceover's (voice/narration.json)
     const cuesFile = [path.join(dir, 'cut.mp4.narration.json'), path.join(dir, 'raw.mp4.narration.json'), path.join(dir, 'voice', 'narration.json')].find((f) => fs.existsSync(f)) ?? fail(`part ${part.part}: no narration cues`);
@@ -823,13 +839,16 @@ export function writeSubtitles(name, manifest, file) {
     const mp = manifest.parts?.[i];
     const { meta } = mp?.script ? parseScript(fs.readFileSync(path.resolve(ROOT, mp.script), 'utf8')) : { meta: { intro: mp?.intro, outro: mp?.outro } };
     const cards = path.join(dir, 'cards');
-    const introS = fs.existsSync(path.join(cards, 'intro.mp4')) ? durationOf(path.join(cards, 'intro.mp4')) : 0;
-    const outroS = fs.existsSync(path.join(cards, 'outro.mp4')) ? durationOf(path.join(cards, 'outro.mp4')) : 0;
+    // a card counts only when the part declares it: a card file can be left over
+    // from an earlier build that had one
+    const introS = meta.intro && fs.existsSync(path.join(cards, 'intro.mp4')) ? durationOf(path.join(cards, 'intro.mp4')) : 0;
+    const outroS = meta.outro && fs.existsSync(path.join(cards, 'outro.mp4')) ? durationOf(path.join(cards, 'outro.mp4')) : 0;
     // the narration line each section card introduces (script.mjs sectionCards)
     const lines = mp?.script ? sectionCards(parseScript(fs.readFileSync(path.resolve(ROOT, mp.script), 'utf8')).steps).map((c) => c.line) : [];
     const sec = readJson(path.join(cards, 'sections.json'), { spans: [] }).spans;
-    const base = part.startS ?? 0;
-    const local = speech.filter(([a]) => a >= base && a < part.endS).map(([a, b]) => [a - base, b - base]);
+    // speech and subtitles on the part's own clock; joined = part time + shift
+    const shift = part.atS - part.startS;
+    const local = speech.filter(([a]) => a >= part.atS && a < part.atS + part.endS - part.startS).map(([a, b]) => [a - shift, b - shift]);
     const cues = readJson(cuesFile, []);
     // an explainer's voiceover times every word: give each cue its own words
     const timing = readJson(path.join(dir, 'voice', 'timing.json'), null);
@@ -849,13 +868,17 @@ export function writeSubtitles(name, manifest, file) {
       introText: introS ? spokenCard(meta.intro) : null,
       outroS,
       outroText: outroS ? spokenCard(meta.outro) : null,
-      totalS: part.endS - base,
+      totalS: part.endS,
       xfade: Number(process.env.CARD_XFADE ?? 0.75),
       lead: Math.max(0.6, Number(process.env.CARD_XFADE ?? 0.75) + 0.25),
       speech: local,
     });
-    all.push(...subs.map((c) => ({ ...c, start: c.start + base, end: c.end + base })));
+    // what was trimmed off the part's start is not in the joined video
+    all.push(...subs.filter((c) => c.end > part.startS).map((c) => ({ ...c, start: Math.max(c.start, part.startS) + shift, end: c.end + shift })));
   }
+  // across a join two parts' subtitles can overlap by the crossfade: one at a time
+  all.sort((a, b) => a.start - b.start);
+  for (let k = 0; k < all.length - 1; k++) if (all[k].end > all[k + 1].start - 0.05) all[k].end = Math.max(all[k].start + 0.3, all[k + 1].start - 0.05);
   const out = path.join(path.dirname(file), `${name}.srt`);
   fs.writeFileSync(out, toSrt(all));
   return { cues: all, out, total };

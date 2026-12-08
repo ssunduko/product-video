@@ -87,6 +87,10 @@ describe('music.mjs', { skip: !hasFfmpeg && 'ffmpeg not found' }, () => {
     assert.equal(runStage('music.mjs', ['--video', copy, '--spec', '{"style":"warm"}']).code, 0);
     assert.ok(rmsDb(copy, 5.6, 7.6) > -70);
     assert.ok(!fs.existsSync(`${copy}.tmp.mp4`));
+    // the voice alone is kept beside it, its pause still silent, for the subtitles
+    const voiceOnly = path.join(dir, 'inplace.nomusic.mp4');
+    assert.ok(fs.existsSync(voiceOnly), 'the voice-only copy is kept');
+    assert.ok(rmsDb(voiceOnly, 5.6, 7.6) < -70, 'no bed in the voice-only copy');
   });
 
   test('refuses an unknown style, a missing file, and a bad volume', () => {

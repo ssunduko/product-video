@@ -81,6 +81,70 @@ describe('overlayTimes and cardHolds', () => {
   });
 });
 
+describe('afterS: the take plays live first', () => {
+  const XF = 0.5;
+
+  test('the images start afterS seconds after the card and still end at the next card', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', afterS: 6, images: [{ file: 'a' }] }, 90);
+    assert.equal(s[0].startS, 34 + 6);
+    assert.equal(s[0].endS, 50);
+    assert.equal(s[0].afterLive, true);
+  });
+
+  test('without afterS nothing changes (no afterLive mark)', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', images: [{ file: 'a' }] }, 90);
+    assert.equal(s[0].startS, 34);
+    assert.equal('afterLive' in s[0], false);
+  });
+
+  test('shares split the time left after afterS; only the first image is marked', () => {
+    const s = insertSchedule(SPANS, { section: 'One', afterS: 4, images: [{ file: 'a', share: 0.5 }, { file: 'b', share: 0.5 }] }, 90);
+    assert.deepEqual(s.map((x) => [x.startS, x.endS, !!x.afterLive]), [[18, 24, true], [24, 30, false]]);
+  });
+
+  test('afterS that leaves no room, or is not a number >= 0, is refused', () => {
+    assert.throws(() => insertSchedule(SPANS, { section: 'Two', afterS: 16, images: [{ file: 'a' }] }, 90), /leaves no room/);
+    assert.throws(() => insertSchedule(SPANS, { section: 'Two', afterS: -1, images: [{ file: 'a' }] }, 90), /afterS/);
+    assert.throws(() => insertSchedule(SPANS, { section: 'Two', afterS: '6', images: [{ file: 'a' }] }, 90), /afterS/);
+  });
+
+  test('the first plate dissolves in over the take, out over the next card', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', afterS: 6, images: [{ file: 'a' }] }, 90);
+    assert.deepEqual(overlayTimes(s, XF)[0], { from: 40, to: 50 + XF, fadeIn: FADE_S, fadeOut: XF });
+  });
+
+  test('no card still under the first dissolve, only under the last', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', afterS: 6, images: [{ file: 'a' }] }, 90);
+    assert.deepEqual(cardHolds(s, XF), [{ from: 50, to: 50 + XF, grabS: 50 + XF + 0.1 }]);
+  });
+});
+
+describe('forS: the take plays live again after the images', () => {
+  const XF = 0.5;
+
+  test('the images show forS seconds, the last marked to dissolve back to the take', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', afterS: 6, forS: 4, images: [{ file: 'a', share: 0.5 }, { file: 'b', share: 0.5 }] }, 90);
+    assert.deepEqual(s.map((x) => [x.startS, x.endS, !!x.afterLive, !!x.beforeLive]), [[40, 42, true, false], [42, 44, false, true]]);
+  });
+
+  test('a forS that reaches the next card fills to the card as before (no beforeLive)', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', forS: 60, images: [{ file: 'a' }] }, 90);
+    assert.equal(s[0].endS, 50);
+    assert.equal('beforeLive' in s[0], false);
+  });
+
+  test('forS that is not a number > 0 is refused', () => {
+    assert.throws(() => insertSchedule(SPANS, { section: 'Two', forS: 0, images: [{ file: 'a' }] }, 90), /forS/);
+    assert.throws(() => insertSchedule(SPANS, { section: 'Two', forS: '4', images: [{ file: 'a' }] }, 90), /forS/);
+  });
+
+  test('the last plate dissolves out over the take, with no card still under it', () => {
+    const s = insertSchedule(SPANS, { section: 'Two', afterS: 6, forS: 4, images: [{ file: 'a' }] }, 90);
+    assert.deepEqual(overlayTimes(s, XF)[0], { from: 40, to: 44 + FADE_S, fadeIn: FADE_S, fadeOut: FADE_S });
+    assert.deepEqual(cardHolds(s, XF), []);
+  });
+});
+
 // a frame of brand blue with a light window at (20,10) 60x40
 function frame(w = 100, h = 60, win = { x: 20, y: 10, w: 60, h: 40 }) {
   const d = new Uint8ClampedArray(w * h * 4);

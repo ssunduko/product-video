@@ -23,7 +23,7 @@ Container_Boundary(build_orchestrator_2, "Build Orchestrator") {
   Component(join_planner, "Join planner", "ffmpeg silencedetect", "Measures each part's first and last word and keeps leadS before and tailS after them, so joins are trimmed by measurement rather than by hand-picked times.")
   Component(joiner_2, "Joiner", "ffmpeg xfade + acrossfade", "Chains a crossfade between every pair of parts, video and audio together.")
   Component(joined_gate, "Joined gate", "qa.mjs --cues none", "Whole-video checks on the result, with the first part intro card and the last part outro card left out.")
-  Component(build_report, "Build report", "build.json", "The trims and every verdict, beside the parts.")
+  Component(build_report, "Build report", "build.json", "The trims (startS..endS on each part clock), where each part starts in the joined video (atS), the join crossfade and every verdict, beside the parts.")
   Component(video_state_recorder, "Video state recorder", "memory.mjs recordVideo · video sync", "On every way a build ends (built, failed the quality gate, failed outright) records the outcome, scope and qa counts in the video state file next to its page, and mirrors it to the shared store.")
   Component(run_journal, "Run journal", "runlog.mjs · run.json · run.lock · resume", "Every step goes through it: its inputs (arguments, env, files given, the previous step outputs), the files it wrote and how it ended.")
 }

@@ -428,7 +428,10 @@ const report = {
   name: M.name,
   output: OUTPUT,
   builtAt: new Date().toISOString(),
-  parts: results.map(({ part, file, qa, startS, endS }) => ({ part, file, qa, startS, endS })),
+  // startS..endS: what was kept of each part, on its own clock; atS: where it
+  // starts in the joined video (each join crossfades by crossfadeS)
+  crossfadeS: XF,
+  parts: results.map(({ part, file, qa, startS, endS }, i) => ({ part, file, qa, startS, endS, atS: results.slice(0, i).reduce((t, r) => t + r.lenS - XF, 0) })),
   joinedQa: q === 0 ? 'PASS' : 'FAIL',
 };
 fs.writeFileSync(path.join(BUILD, 'build.json'), JSON.stringify(report, null, 2) + '\n');

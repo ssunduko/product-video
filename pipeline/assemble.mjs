@@ -38,6 +38,10 @@ loadTarget(undefined); // .env, for the TTS provider the clip cache is keyed on
 // finished speaking and to end before the next one starts. Hand-written
 // SPEEDS_MS / CUTS_MS win where they overlap.
 const CUTS = JSON.parse(process.env.CUTS_MS || '[]');
+// red frames to leave out: capture-clock ranges like CUTS_MS; a frame whose
+// element was hovered or clicked inside one is dropped (a label framed instead
+// of its row, a frame on something no line is about)
+const HIGHLIGHT_SKIP = JSON.parse(process.env.HIGHLIGHT_SKIP_MS || '[]');
 const SPEEDS = JSON.parse(process.env.SPEEDS_MS || '[]');
 const AUTO_SPEED = Number(process.env.AUTO_SPEED || 0);
 const AUTO_SPEED_MIN_MS = Number(process.env.AUTO_SPEED_MIN_MS || 2000);
@@ -46,6 +50,10 @@ const AUTO_TAIL_MS = 500; // and the last: the result landing
 const AUTO_LINE_AIR_MS = 300; // never closer than this to a line
 // a hovered element stays framed until the flow acts again, but no longer than this
 const HIGHLIGHT_HOLD_MS = Number(process.env.HIGHLIGHT_HOLD_MS || 4000);
+// a click's frame is on screen at least this long, however fast its stretch plays
+const HIGHLIGHT_CLICK_MIN_MS = 600;
+// and leaves room for the frame before it to fade out (compose.mjs fades 150ms)
+const HIGHLIGHT_FADE_GAP_MS = 150;
 const OUT_NAME = process.env.OUT_NAME || 'raw.mp4';
 
 for (const [a, b, factor] of SPEEDS) {
@@ -210,9 +218,17 @@ if (gaps.length) console.log('largest frame gaps (candidate cuts):', JSON.string
 // paths must go in with forward slashes (it accepts them fine on win32)
 const concatPath = (p) => path.resolve(p).split(path.sep).join('/');
 
+// The cursor, red frames, clicks and narration count from t0 through warp(),
+// but the video starts on the first kept frame. After a cut at the start of
+// the take that frame sits `lead` seconds into the clock, so it is held from 0:
+// without that the picture ran that far ahead of every overlay (0.48 s on a
+// take that cut its opening: each red frame landed after its menu had closed).
+const lead = Math.max(0, frames[0].ts - t0);
+if (lead > 0.001) console.log(`frames: first kept frame held from 0 for ${lead.toFixed(3)}s, on the overlays' clock`);
+
 let list = '';
 for (let i = 0; i < frames.length; i++) {
-  const dur = i < frames.length - 1 ? frames[i + 1].ts - frames[i].ts : 1.5;
+  const dur = (i < frames.length - 1 ? frames[i + 1].ts - frames[i].ts : 1.5) + (i === 0 ? lead : 0);
   list += `file '${concatPath(frames[i].file)}'\nduration ${Math.max(dur, 0.001).toFixed(4)}\n`;
 }
 
@@ -373,6 +389,7 @@ const highlights = targets
     return { ...t, s, e };
   })
   .filter((t) => t.s >= 0 && t.e > t.s && !inCut(t.s))
+  .filter((t) => !HIGHLIGHT_SKIP.some(([a, b]) => t.s >= a && t.s < b))
   .map((t) => ({
     startMs: Math.round(warp(t.s)),
     endMs: Math.round(warp(t.e)),
@@ -394,6 +411,19 @@ const highlights = targets
   }))
   .filter((h) => h.endMs > h.startMs)
   .sort((a, b) => a.startMs - b.startMs);
+
+// A click inside a sped-up stretch kept its frame for 0.2-0.4 s: a red flash
+// the viewer cannot read. Such a frame starts earlier, while the pointer comes
+// to rest on the element, never after its release (the element may be gone by
+// then) and never before the previous frame ended (that frame's click may
+// have opened the menu this element is in).
+for (let i = 0; i < highlights.length; i++) {
+  const h = highlights[i];
+  if (h.kind !== 'click' || h.endMs - h.startMs >= HIGHLIGHT_CLICK_MIN_MS) continue;
+  const prevEnd = i ? highlights[i - 1].endMs + HIGHLIGHT_FADE_GAP_MS : 0;
+  // only ever earlier: a frame already longer at its start stays as it is
+  h.startMs = Math.min(h.startMs, Math.max(h.endMs - HIGHLIGHT_CLICK_MIN_MS, prevEnd));
+}
 
 fs.writeFileSync(`${raw}.highlights.json`, JSON.stringify(highlights, null, 1));
 if (!targets.length) {

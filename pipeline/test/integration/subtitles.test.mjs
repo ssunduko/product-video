@@ -83,3 +83,55 @@ describe('publish.mjs subtitles', { skip: !hasFfmpeg && 'ffmpeg not found' }, ()
     }
   });
 });
+
+// two parts joined by build.mjs: the second is trimmed at its start (startS)
+// and crossfaded in, and its cards folder still holds an intro card from an
+// earlier build that the part no longer declares. Its line must land where the
+// join put it, with no intro offset.
+describe('publish.mjs subtitles of a joined video', { skip: !hasFfmpeg && 'ffmpeg not found' }, () => {
+  const XF = 0.75;
+  const A_END = 4;
+  const B_START = 1;
+  const B_END = 6;
+  const B_AT = A_END - XF; // where the second part starts on the joined video
+  const TOTAL = B_AT + B_END - B_START;
+  const name = 'joined-test';
+  const manifest = { parts: [{ explainer: 'a' }, { explainer: 'b' }] };
+  let dir;
+  let file;
+  let writeSubtitles;
+
+  before(async () => {
+    ({ writeSubtitles } = await import('../../publish.mjs'));
+    dir = tempDir('subtitles-joined');
+    file = path.join(dir, `${name}.mp4`);
+    const part = (p, cue, ws) => {
+      const d = path.join(dir, name, p);
+      fs.mkdirSync(path.join(d, 'voice'), { recursive: true });
+      fs.mkdirSync(path.join(d, 'cards'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'voice', 'narration.json'), JSON.stringify([cue]));
+      fs.writeFileSync(path.join(d, 'voice', 'timing.json'), JSON.stringify({ duration: 6, sections: {}, markers: {}, words: ws }));
+      return path.join(d, 'explainer.mp4');
+    };
+    const a = part('a', { atMs: 500, text: 'Alpha line.' }, [{ text: 'Alpha', start: 0.5, end: 0.9 }, { text: 'line.', start: 0.9, end: 1.3 }]);
+    const b = part('b', { atMs: 2000, text: 'Beta line.' }, [{ text: 'Beta', start: 2, end: 2.4 }, { text: 'line.', start: 2.4, end: 2.8 }]);
+    // the stale intro card: 3s, which would push the line 2.25s late if counted
+    ff(['-f', 'lavfi', '-i', 'color=c=white:s=160x90:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(dir, name, 'b', 'cards', 'intro.mp4')]);
+    fs.writeFileSync(path.join(dir, name, 'build.json'), JSON.stringify({
+      crossfadeS: XF,
+      parts: [{ part: 'a', file: a, startS: 0, endS: A_END }, { part: 'b', file: b, startS: B_START, endS: B_END }],
+    }));
+    const spans = [[0.5, 1.3], [B_AT + 2 - B_START, B_AT + 2.8 - B_START]];
+    const voice = `0.5*sin(2*PI*300*t)*(${spans.map(([s, e]) => `between(t,${s},${e})`).join('+')})`;
+    ff(['-f', 'lavfi', '-i', `color=c=black:s=160x90:d=${TOTAL}`, '-f', 'lavfi', '-i', `aevalsrc='${voice}':s=16000:d=${TOTAL}`, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
+  });
+
+  test('the second part\'s line sits where the join put it, a leftover intro card not counted', () => {
+    const { cues } = writeSubtitles(name, manifest, file);
+    assert.deepEqual(cues.map((c) => c.text), ['Alpha line.', 'Beta line.']);
+    assert.ok(Math.abs(cues[0].start - 0.5) < 0.01, `alpha at ${cues[0].start}`);
+    const want = B_AT + 2 - B_START; // 4.25
+    assert.ok(Math.abs(cues[1].start - want) < 0.01, `beta at ${cues[1].start}, want ${want}`);
+    assert.ok(cues[1].end <= TOTAL + 0.01, 'nothing past the end of the video');
+  });
+});
