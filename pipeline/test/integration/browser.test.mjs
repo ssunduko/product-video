@@ -9,7 +9,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 import { CHROME } from './helpers.mjs';
-import { frameContainer, forceRepaint, leaveUnsavedGuard, isCovered, settleBox } from '../../target.mjs';
+import { frameContainer, forceRepaint, leaveUnsavedGuard, isCovered, settleBox, normaliseMocks, installMocks } from '../../target.mjs';
 
 const PAGE = `<!doctype html><html><body style="margin:0;font:16px sans-serif">
   <ul style="list-style:none;margin:0;padding:0;width:400px">
@@ -140,6 +140,40 @@ describe('an element the app is still scrolling', { skip: !CHROME && 'Chrome not
       assert.equal(r.scrollTop, 1200, 'measured after the scroll finished');
       assert.equal(Math.round(r.endTop), 400, 'row 40 ends 400px down (1600 - 1200)');
       assert.notEqual(Math.round(r.startTop), Math.round(r.endTop), 'it was still moving when the wait began');
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+describe('a request answered from a saved response', { skip: !CHROME && 'Chrome not found' }, () => {
+  // mockResponses: an endpoint that is down on the day is answered in the
+  // browser, after the delay the real server takes; every other request, and
+  // the same URL with another method, goes on to the network.
+  test('the page gets the saved answer, late; an unmatched request is not answered', async () => {
+    const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage();
+      const cdp = await page.createCDPSession();
+      const log = [];
+      await installMocks(cdp, normaliseMocks([
+        { url: 'http://app.test/', body: '<!doctype html><title>app</title>', contentType: 'text/html' },
+        { url: '*/api/v1/prompt/enhance', method: 'POST', body: { improved_prompt: 'Friendlier' }, delayMs: 400 },
+      ]), (l) => log.push(l));
+      await page.goto('http://app.test/');
+      assert.equal(await page.title(), 'app', 'the page itself came from a mock');
+      const r = await page.evaluate(async () => {
+        const t = Date.now();
+        const res = await fetch('/api/v1/prompt/enhance', { method: 'POST', body: '{}' });
+        return { status: res.status, type: res.headers.get('content-type'), body: await res.json(), ms: Date.now() - t };
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.type, 'application/json');
+      assert.deepEqual(r.body, { improved_prompt: 'Friendlier' });
+      assert.ok(r.ms >= 380, `answered after the delay (${r.ms} ms)`);
+      const unmatched = await page.evaluate(() => fetch('/api/v1/prompt/enhance').then(() => 'answered', () => 'went to the network'));
+      assert.equal(unmatched, 'went to the network', 'a GET is not the POST that was mocked (app.test does not resolve)');
+      assert.ok(log.some((l) => /mocked: POST/.test(l)), log.join('\n'));
     } finally {
       await browser.close();
     }

@@ -193,6 +193,12 @@ export function demoFromTrace(trace) {
             if (step.secret) {
               beatLines.push(`  type secret ${step.secret} into ${ref(step)}${pace}`);
               clock += 1500;
+            } else if (step.atCaret) {
+              // types where the previous click left the caret (a new line in a
+              // long editor): no field, so nothing is clicked or cleared
+              if (step.name || step.spec) fail(`a type step with "atCaret" in beat "${beat.title}" types at the caret; drop its selector and click the place first`);
+              beatLines.push(`  type ${q(step.text)}${pace}`);
+              clock += Math.round((String(step.text).length * 1000) / (step.cps ?? 7));
             } else {
               beatLines.push(`  type ${q(step.text)} into ${ref(step)}${pace}`);
               clock += step.cps != null

@@ -512,7 +512,7 @@ const cDriver = mk(pkgContainers, 'container', '2 · Driver', 'driver.mjs · Nod
   'spinner. Logs every popup check with its timeout and whether it fired. With --preflight it only ' +
   'checks the profile is signed in at the start page, plus the look-only account checks of a part. Closes ' +
   'Chrome cleanly so cookies flush.');
-const cAssemble = mk(pkgContainers, 'container', '3 · Assembler', 'assemble.mjs · Node.js + ffmpeg',
+const cAssemble = mk(pkgContainers, 'container', '3 · Assembler', 'assemble.mjs · Node.js + canvas + ffmpeg',
   'Turns frames into raw.mp4 / cut.mp4. Applies CUTS_MS (drop) and SPEEDS_MS (keep, play fast) and ' +
   'puts the cursor and narration telemetry through the same shift, so nothing desyncs. With ' +
   'AUTO_SPEED it fast-forwards every logged wait nobody is talking over, popup checks included, and ' +
@@ -1000,11 +1000,12 @@ const kTeardown = mk(pkgDriver, 'component', 'Teardown', 'driver.mjs',
   'Stops the screencast, writes frames.json and actions.json, and closes Chrome by its window ' +
   'rather than killing it, so unflushed session state is not lost.');
 
-const kConditioner = mk(pkgDriver, 'component', 'Page conditioner', 'CDP Network.setBlockedURLs + injected CSS + text replacer',
+const kConditioner = mk(pkgDriver, 'component', 'Page conditioner', 'CDP Network.setBlockedURLs + CDP Fetch + injected CSS + text replacer',
   "Applies the target to the page before the take: blockUrls keeps third-party widgets such as a " +
   'chat bubble from loading, hideSelectors hides app banners and blurSelectors blurs contact details ' +
   'on this page and every page loaded after it, and replaceText shows invented names ' +
-  'and phone numbers in every text node, input value and avatar-initials attribute as the app draws it.');
+  'and phone numbers in every text node, input value and avatar-initials attribute as the app draws it. ' +
+  'mockResponses answers a request whose server is down on the day with a response saved from a working run.');
 const kWaits = mk(pkgDriver, 'component', 'Wait logger', 'driver.mjs · timed()',
   'Times every open, wait and wait-gone the flow makes, keeping { start, end, kind, spec }. ' +
   'Written to actions.json for the assembler to fast-forward the long ones.');
@@ -1055,7 +1056,7 @@ const dL3a = diagram(pkgDriver, 'c4-l3-driver', 'C4-L3 — Components · Driver 
   link(dL3a, pkgDriver, vTeardown, vWork, 'Writes actions.json + frames.json');
   link(dL3a, pkgDriver, vLauncher, vProfiles, "Runs Chrome on the target's");
   link(dL3a, pkgDriver, vLauncher, vCond, 'Conditions the page via');
-  link(dL3a, pkgDriver, vCond, vTargetLib, 'Reads blockUrls, hideSelectors, blurSelectors and replaceText from');
+  link(dL3a, pkgDriver, vCond, vTargetLib, 'Reads blockUrls, mockResponses, hideSelectors, blurSelectors and replaceText from');
   link(dL3a, pkgDriver, vCond, vChrome, 'Blocks URLs and injects CSS', 'CDP');
   link(dL3a, pkgDriver, vPrim, vWaits, 'Every open and wait is timed by');
   link(dL3a, pkgDriver, vTeardown, vWaits, 'Serialises');
@@ -1077,10 +1078,17 @@ const aWarp = mk(pkgAssemble, 'component', 'Time warp', 'assemble.mjs',
   'The single function that moves a timestamp. Ranges are applied partially when a timestamp ' +
   'falls inside one, which keeps a sped-up span in sync with itself rather than only at its far ' +
   'edge. No other stage does its own; that is what stops the picture and the voice drifting apart.');
-const aFrames = mk(pkgAssemble, 'component', 'Frame selector', 'assemble.mjs',
+const aFrames = mk(pkgAssemble, 'component', 'Frame selector', 'assemble.mjs + frames.mjs',
   'Drops frames stamped earlier than the frame before them (they would push the picture behind ' +
-  'the voice), drops frames inside a cut and rewrites the timestamp of the rest. Fewer than ten survivors is ' +
-  'an error naming the cut rather than a two-frame video.');
+  'the voice), drops frames inside a cut and rewrites the timestamp of the rest. The newest frame ' +
+  'inside each cut is kept at the cut\'s end, so the picture resumes on the page as it stood there ' +
+  '(the screencast sends a frame only on a change, and the frame before the cut once held 10s). ' +
+  'Fewer than ten survivors is an error naming the cut rather than a two-frame video.');
+const aPatch = mk(pkgAssemble, 'component', 'Frame patcher', 'frames.mjs · FRAME_PATCHES',
+  'Paints invented values over real ones on the raw frames of a recorded take (an avatar photo, ' +
+  "a contact's number, an account-named item), before compose zooms, so they move with the picture. " +
+  'A patch is painted only where its box still matches its reference frame, so it follows the ' +
+  'value on and off screen by itself. Patched copies go to a patched/ folder beside the take; the take is never changed.');
 const aGaps = mk(pkgAssemble, 'component', 'Gap reporter', 'assemble.mjs',
   'Prints the five largest inter-frame gaps over a second. Those are exactly where the video ' +
   'freezes, so they are the candidates for the next cut.');
@@ -1112,8 +1120,8 @@ const dL3assemble = diagram(pkgAssemble, 'c4-l3-assembler',
   'Level 3, container "3 · Assembler".',
   { macro: 'Container_Boundary', name: '3 · Assembler' });
 {
-  const [vCfg, vWarp, vFrames, vGaps, vList, vEnc, vTel, vCue, vAuto] = grid(dL3assemble,
-    [aConfig, aWarp, aFrames, aGaps, aList, aEncode, aTelemetry, aCues, aAuto], { cols: 3 });
+  const [vCfg, vWarp, vFrames, vGaps, vList, vEnc, vTel, vCue, vAuto, vPatch] = grid(dL3assemble,
+    [aConfig, aWarp, aFrames, aGaps, aList, aEncode, aTelemetry, aCues, aAuto, aPatch], { cols: 3 });
   const [vWork, vFfmpeg, vCache] = column(dL3assemble, [dWork, ffmpeg, dTts]);
 
   link(dL3assemble, pkgAssemble, vCfg, vWarp, 'Validated ranges to');
@@ -1122,6 +1130,9 @@ const dL3assemble = diagram(pkgAssemble, 'c4-l3-assembler',
   link(dL3assemble, pkgAssemble, vTel, vWarp, 'Every pointer sample through');
   link(dL3assemble, pkgAssemble, vCue, vWarp, 'Every cue time through');
   link(dL3assemble, pkgAssemble, vFrames, vGaps, 'Surviving frames to');
+  link(dL3assemble, pkgAssemble, vFrames, vPatch, 'Surviving frames to (FRAME_PATCHES set)');
+  link(dL3assemble, pkgAssemble, vPatch, vList, 'Patched frames to');
+  link(dL3assemble, pkgAssemble, vPatch, vWork, 'Writes patched/ frames');
   link(dL3assemble, pkgAssemble, vFrames, vList, 'Surviving frames to');
   link(dL3assemble, pkgAssemble, vList, vEnc, 'list.txt to');
   link(dL3assemble, pkgAssemble, vEnc, vFfmpeg, 'Runs', 'child process');
@@ -1803,7 +1814,7 @@ const bReport = mk(pkgBuild, 'component', 'Build report', 'build.json',
   'The trims (startS..endS on each part clock), where each part starts in the joined video (atS), ' +
   'the join crossfade and every verdict, beside the parts.');
 const bJournal = mk(pkgBuild, 'component', 'Run journal', 'runlog.mjs · run.json · run.lock · resume',
-  'Every step goes through it: its inputs (arguments, env, files given, the previous step outputs), the ' +
+  'Every step goes through it: its inputs (arguments, env, files given, the previous step outputs and inputs, so a change upstream reaches every later step), the ' +
   'files it wrote and how it ended. A lock stops two builds of one video; a lock whose process is gone ' +
   'marks that run interrupted. With resume, a finished step with the same inputs and intact files is ' +
   'skipped. Mirrored to the shared memory store after each step (memory.mjs run sync).');

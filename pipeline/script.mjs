@@ -581,8 +581,17 @@ export function parseScript(src, { file = 'script' } = {}) {
           break;
         }
 
+        // `type "text"` alone types at the caret: no click, nothing cleared. For
+        // a line added inside a long editor, where clicking the field's middle
+        // and replacing its text would lose the rest (click the line first)
+        const here = /^"((?:[^"\\]|\\.)*)"$/.exec(body);
+        if (here) {
+          push(withSpeed({ op: 'type', text: unquote(here[1]), sel: null }));
+          break;
+        }
+
         const lit = /^"((?:[^"\\]|\\.)*)"\s+into\s+(.+)$/i.exec(body);
-        if (!lit) fail('type takes `type "text" into <selector>` or `type secret <name> into <selector>`, optionally ending `at <n> chars/s`');
+        if (!lit) fail('type takes `type "text" into <selector>`, `type "text"` (at the caret) or `type secret <name> into <selector>`, optionally ending `at <n> chars/s`');
         push(withSpeed({ op: 'type', text: unquote(lit[1]), sel: specKey(lit[2], 'css') }));
         break;
       }
@@ -703,7 +712,9 @@ function emitSteps(steps, indent, out) {
         out.push(
           step.secret
             ? `${pad}await d.type(SEL.${step.sel}, d.secret(${q(step.secret)})${opts});`
-            : `${pad}await d.type(SEL.${step.sel}, ${q(step.text)}${opts});`,
+            : step.sel == null
+              ? `${pad}await d.typeHere(${q(step.text)}${opts});`
+              : `${pad}await d.type(SEL.${step.sel}, ${q(step.text)}${opts});`,
         );
         break;
       }

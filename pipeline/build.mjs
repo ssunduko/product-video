@@ -344,7 +344,9 @@ for (const [i, part] of M.parts.entries()) {
       const key = `${part.name}/${label}`;
       // compose is the render the system kills when memory runs short
       const before = label === 'compose' ? () => waitForMemory() : null;
-      if (step(key, `${part.name} ${label}`, args, env, { watch: [dir], after, before }) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}${label === 'record' ? '' : ' --no-record'} (or --resume)`);
+      // a changed patch spec changes the assembled frames: --resume must see it
+      const files = label === 'assemble' && env.FRAME_PATCHES ? [path.resolve(ROOT, env.FRAME_PATCHES)] : [];
+      if (step(key, `${part.name} ${label}`, args, env, { watch: [dir], after, before, files }) !== 0) fail(`part "${part.name}": ${label} failed — fix it and rerun with --only ${part.name}${label === 'record' ? '' : ' --no-record'} (or --resume)`);
       after = key;
     }
     const qa = step(`${part.name}/qa`, `${part.name} qa`, ['qa.mjs', '--frames', path.join(dir, 'qa')], env, { watch: [path.join(dir, 'qa')], after });

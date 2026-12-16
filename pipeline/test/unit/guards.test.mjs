@@ -228,6 +228,24 @@ describe('typing speed', () => {
   });
 });
 
+describe('typing at the caret', () => {
+  // A new line inside a long editor: `type ... into` would click the field's
+  // middle and select all of it first, replacing every other line.
+  test('`type "text"` with no field types where the caret is, and compiles to typeHere', () => {
+    const [step] = stepsOf('type "a new line" at 20 chars/s').filter((s) => s.op === 'type');
+    assert.deepEqual({ text: step.text, sel: step.sel, cps: step.cps }, { text: 'a new line', sel: null, cps: 20 });
+    const { source } = compileScript(oneBeat('type "a new line"'), { file: 't.demo', resolved: {} });
+    assert.ok(source.includes("await d.typeHere('a new line');"), source);
+    assert.ok(!source.includes('d.type('), 'never the click-and-clear type');
+  });
+
+  test('a trace step with atCaret emits it after the click that places the caret', () => {
+    const steps = (s) => ({ name: 'caret', intro: 'A | b', selectors: { line: { intent: 'a line', spec: 'css #l' } }, beats: [{ title: 'One', steps: s }] });
+    const demo = demoFromTrace(steps([{ op: 'click', name: 'line' }, { op: 'type', atCaret: true, text: 'next rule', cps: 18 }])).demo;
+    assert.match(demo, /click @line\n {2}type "next rule" at 18 chars\/s/);
+  });
+});
+
 describe('cardVoiceFilter', () => {
   test('a measured clip gets a static gain to CARD_LUFS behind a limiter, capped', () => {
     const [filter, gain] = cardVoiceFilter(-20, '');

@@ -30,11 +30,11 @@ if (lock.interrupted.length) console.log('interrupted: ' + lock.interrupted.join
 let after = null;
 for (const s of ['one', 'two', 'three']) {
   const key = 'part/' + s;
-  const h = j.inputsOf({ args: [s], after });
+  const h = j.inputsOf({ args: [s], after, files: s === 'one' && process.env.INPUT_FILE ? [process.env.INPUT_FILE] : [] });
   if (mode === 'resume' && j.canSkip(key, h)) { console.log('skip ' + s); j.skip(key); after = key; continue; }
   j.start(key, { label: s, inputsHash: h, watch: [work] });
   console.log('run ' + s);
-  fs.writeFileSync(path.join(work, s + '.txt'), s + ' at ' + Date.now());
+  fs.writeFileSync(path.join(work, s + '.txt'), process.env.SAME_OUT ? s : s + ' at ' + Date.now());
   if (s === process.env.HANG_AT) { console.log('hanging'); setInterval(() => {}, 1000); await new Promise(() => {}); }
   j.finish(key, { ok: true });
   after = key;
@@ -113,5 +113,25 @@ describe('resumable runs', () => {
     // without a store configured it stays quiet
     const quiet = runStage('memory.mjs', ['run', 'sync', 'demo', '--journal', path.join(dir, 'build', 'run.json')], { WEAVIATE_URL: '' });
     assert.equal(quiet.code, 0, quiet.out);
+  });
+
+  test('a changed input file (a frame patch spec) runs its step again on --resume', () => {
+    const spec = path.join(dir, 'patches.json');
+    fs.writeFileSync(spec, '{"patches":[1]}');
+    build('fresh', { INPUT_FILE: spec });
+    assert.match(build('resume', { INPUT_FILE: spec }).out, /skip one\nskip two\nskip three\nbuilt/);
+    fs.writeFileSync(spec, '{"patches":[1,2]}');
+    assert.match(build('resume', { INPUT_FILE: spec }).out, /run one\nrun two\nrun three\nbuilt/);
+  });
+  test('a change upstream reaches every later step, even past a step that wrote the same files', () => {
+    // compose reads assemble's output, not only project's: a new patch spec
+    // changes assemble's frames while project writes the same zoom regions
+    const spec = path.join(dir, 'patches2.json');
+    fs.writeFileSync(spec, '{"patches":[1]}');
+    const env = { INPUT_FILE: spec, SAME_OUT: '1' };
+    build('fresh', env);
+    assert.match(build('resume', env).out, /skip one\nskip two\nskip three\nbuilt/);
+    fs.writeFileSync(spec, '{"patches":[1,2]}');
+    assert.match(build('resume', env).out, /run one\nrun two\nrun three\nbuilt/);
   });
 });

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadTarget, textReplacer, leaveUnsavedGuard } from '../../target.mjs';
+import { loadTarget, textReplacer, leaveUnsavedGuard, normaliseMocks, mockFor, urlPatternRegex } from '../../target.mjs';
 
 const writeTarget = (cfg) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'target-'));
@@ -178,5 +178,46 @@ describe('leaveUnsavedGuard', () => {
       assert.equal(await leaveUnsavedGuard(d), false, type);
       assert.deepEqual(d.calls, [], type);
     }
+  });
+});
+
+describe('mockResponses', () => {
+  test('reads a body inline or from a file, with defaults', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-'));
+    fs.writeFileSync(path.join(dir, 'answer.json'), '{"improved_prompt":"Hi"}');
+    const [a, b] = normaliseMocks([
+      { url: '*prompt/enhance*', method: 'post', bodyFile: 'answer.json', delayMs: 3000 },
+      { url: '*ping*', body: 'pong', status: 201 },
+    ], dir);
+    assert.deepEqual(a, { url: '*prompt/enhance*', method: 'POST', status: 200, body: '{"improved_prompt":"Hi"}', contentType: 'application/json', delayMs: 3000, source: 'answer.json' });
+    assert.deepEqual(b, { url: '*ping*', method: null, status: 201, body: 'pong', contentType: 'text/plain', delayMs: 0, source: 'inline' });
+    assert.equal(JSON.parse(normaliseMocks([{ url: '*x*', body: { a: 1 } }])[0].body).a, 1, 'an object body is sent as JSON');
+  });
+
+  test('refuses a mock it cannot serve', () => {
+    for (const [m, why] of [
+      [{ body: 'x' }, /"url"/],
+      [{ url: '*x*' }, /exactly one/],
+      [{ url: '*x*', body: 'x', bodyFile: 'y.json' }, /exactly one/],
+      [{ url: '*x*', bodyFile: 'no-such-file.json' }, /not found/],
+      [{ url: '*x*', body: 'x', status: 42 }, /status/],
+      [{ url: '*x*', body: 'x', delayMs: -1 }, /delayMs/],
+    ]) assert.throws(() => normaliseMocks([m]), why, JSON.stringify(m));
+    assert.throws(() => normaliseMocks({}), /array/);
+  });
+
+  test('a target lists its mocks; none by default', () => {
+    assert.deepEqual(loadTarget(writeTarget({})).mockResponses, []);
+    assert.equal(loadTarget(writeTarget({ mockResponses: [{ url: '*a*', body: 'b' }] })).mockResponses[0].body, 'b');
+  });
+
+  test('matches a URL by CDP pattern and the method when one is given', () => {
+    const mocks = normaliseMocks([{ url: '*calling-agent/*/prompt/enhance', method: 'POST', body: 'x' }]);
+    const url = 'https://api.example.com/prod/v5/calling-agent/auth/api/v1/prompt/enhance';
+    assert.ok(mockFor(mocks, url, 'post'));
+    assert.equal(mockFor(mocks, url, 'OPTIONS'), null, 'a CORS preflight goes through');
+    assert.equal(mockFor(mocks, url + '/validate', 'POST'), null);
+    assert.ok(urlPatternRegex('https://a.b/c?d').test('https://a.b/cxd'), '? is one character');
+    assert.ok(!urlPatternRegex('https://a.b/c').test('https://aXb/c'), 'a dot is a dot');
   });
 });

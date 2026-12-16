@@ -6,8 +6,10 @@ import { loadTarget } from './target.mjs';
 import { pickProvider, shownClipKey, TTS_CACHE as OUT_TTS } from './tts.mjs';
 import { speechMs } from './author.mjs';
 import { OUT, captureSpace } from './paths.mjs';
+import { seamFrames, patchFrames } from './frames.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(HERE, '..');
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const FFPROBE =
   process.env.FFPROBE ||
@@ -193,9 +195,15 @@ if (ordered.length < allFrames.length) {
   console.log(`frames: dropped ${allFrames.length - ordered.length} stamped earlier than the frame before them`);
 }
 
-const frames = ordered
-  .filter((f) => !inCut((f.ts - t0) * 1000))
-  .map((f) => ({ ...f, ts: t0 + warp((f.ts - t0) * 1000) / 1000 }));
+// a cut resumes on the newest frame inside it, not the last one before it
+// (frames.mjs); FRAME_PATCHES paints invented values over real ones
+let kept = seamFrames(ordered, CUTS, t0);
+if (process.env.FRAME_PATCHES) {
+  const specFile = path.resolve(ROOT, process.env.FRAME_PATCHES);
+  const spec = JSON.parse(fs.readFileSync(specFile, 'utf8'));
+  kept = await patchFrames(kept, spec, { t0, all: ordered, outDir: path.join(OUT, 'patched'), root: ROOT });
+}
+const frames = kept.map((f) => ({ ...f, ts: t0 + warp(f.vt) / 1000 }));
 
 if (frames.length < 10) {
   throw new Error(`cuts left only ${frames.length} frames; widen or drop a cut`);
