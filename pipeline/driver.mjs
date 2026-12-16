@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings, frameContainer, forceRepaint, leaveUnsavedGuard, isCovered, settleBox } from './target.mjs';
+import { loadTarget, describeTarget, requireCredentials, textReplacer, scriptRealValues, maskValue, preflightProblem, preflightCheckErrors, preflightCheckWarnings, frameContainer, forceRepaint, leaveUnsavedGuard, isCovered, settleBox, installMocks } from './target.mjs';
 import { compileScript, selectorsSidecarPath } from './script.mjs';
 import { OUT } from './paths.mjs';
 
@@ -315,6 +315,14 @@ if (target?.blockUrls?.length) {
   await cdp.send('Network.enable');
   await cdp.send('Network.setBlockedURLs', { urls: target.blockUrls });
   console.log(`blocking: ${target.blockUrls.join(', ')}`);
+}
+
+// A request whose server side is down on the day (an AI endpoint answering
+// 502) can be answered with a response saved from a working run, so the app's
+// own UI draws it (mockResponses, target.mjs). Nothing reaches the server.
+if (target?.mockResponses?.length) {
+  await installMocks(cdp, target.mockResponses, console.log);
+  console.log(`mocking: ${target.mockResponses.map((m) => `${m.method ?? '*'} ${m.url}`).join(', ')}`);
 }
 
 // App-rendered banners that have nothing to do with the flow ("integration
@@ -903,6 +911,22 @@ const d = {
     await sleep(200);
     const mark = markTarget('type', shown, start, Date.now() + 300);
     if (track.length) mark.track = track;
+  },
+  // `type "text"` with no field: types at the caret a click placed (a new line
+  // inside a long editor). No click and nothing cleared, so the rest of the
+  // field stays; no red frame, the click before it framed the place.
+  async typeHere(text, { cps = null } = {}) {
+    if (text == null) throw new Error('nothing to type');
+    endTarget();
+    const typedFrom = Date.now();
+    let i = 0;
+    for (const ch of String(text)) {
+      await page.keyboard.type(ch);
+      i++;
+      log('move', 'text');
+      await sleep(cps ? Math.max(0, typedFrom + (i * 1000) / cps - Date.now()) : 140);
+    }
+    await sleep(200);
   },
   async key(name) {
     endTarget();

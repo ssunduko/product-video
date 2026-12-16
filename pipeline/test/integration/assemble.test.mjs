@@ -6,7 +6,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasFfmpeg, tempDir, runStage, ff, pixel } from './helpers.mjs';
+import { hasFfmpeg, tempDir, runStage, ff, pixel, isRed } from './helpers.mjs';
 
 describe('assemble.mjs', { skip: !hasFfmpeg && 'ffmpeg not found' }, () => {
   test('a line gets the page open that came before it as leadAtMs', () => {
@@ -180,6 +180,72 @@ describe('assemble.mjs', { skip: !hasFfmpeg && 'ffmpeg not found' }, () => {
       const at = (s) => pixel(path.join(dir, 'raw.mp4'), s, 160, 90)[0];
       assert.ok(at(1.3) < 60, `still black just before the click, not white early (got ${at(1.3)})`);
       assert.ok(at(1.7) > 200, `white just after the click (got ${at(1.7)})`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The screencast sends a frame only when the page changes: here the page turns
+  // white inside the cut and then stays still for 5s.
+  function stillPageTake(dir) {
+    const framesDir = path.join(dir, 'frames');
+    fs.mkdirSync(framesDir);
+    const black = path.join(dir, 'black.jpg');
+    const white = path.join(dir, 'white.jpg');
+    ff(['-f', 'lavfi', '-i', 'color=c=black:s=320x180', '-frames:v', '1', black]);
+    ff(['-f', 'lavfi', '-i', 'color=c=white:s=320x180', '-frames:v', '1', white]);
+    const t0 = 1_000_000;
+    const secs = [0, 0.5, 1, 1.5, 2, 3, 8, 8.5, 9, 9.5, 10, 10.5, 11];
+    const frames = secs.map((s, i) => {
+      const file = path.join(framesDir, `${String(i).padStart(5, '0')}.jpg`);
+      fs.copyFileSync(s < 3 ? black : white, file);
+      return { ts: t0 + s, file };
+    });
+    fs.writeFileSync(path.join(dir, 'frames.json'), JSON.stringify(frames));
+    const ms = (s) => (t0 + s) * 1000;
+    fs.writeFileSync(path.join(dir, 'actions.json'), JSON.stringify({
+      name: 'assemble-seam',
+      viewport: { width: 320, height: 180 },
+      samples: [{ t: ms(0.5), x: 10, y: 10, type: 'move', cursorType: 'arrow' }],
+      narration: [{ t: ms(1), text: 'Hi.' }],
+      waits: [],
+      targets: [],
+    }));
+  }
+
+  test('a cut resumes on the newest frame inside it, not the frame before it', () => {
+    const dir = tempDir('assemble-seam');
+    try {
+      stillPageTake(dir);
+      // cut 2.5-4s: the white frame at 3s is inside it, the next frame is at 8s
+      const r = runStage('assemble.mjs', [], { DEMO_OUT: dir, AUTO_SPEED: '', SPEEDS_MS: '', CUTS_MS: '[[2500,4000]]' });
+      assert.equal(r.code, 0, r.out);
+      const at = (s) => pixel(path.join(dir, 'raw.mp4'), s, 160, 90)[0];
+      assert.ok(at(2.2) < 60, `black before the seam (got ${at(2.2)})`);
+      assert.ok(at(3.0) > 200, `white right after the seam, not black until the page next changes (got ${at(3.0)})`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('FRAME_PATCHES paints only the frames whose box matches its reference', () => {
+    const dir = tempDir('assemble-patch');
+    try {
+      stillPageTake(dir);
+      const spec = path.join(dir, 'patches.json');
+      fs.writeFileSync(spec, JSON.stringify({
+        patches: [{ refMs: 8000, box: [140, 80, 40, 20], draw: [{ rect: [140, 80, 40, 20], fill: '#ff0000' }] }],
+      }));
+      const r = runStage('assemble.mjs', [], { DEMO_OUT: dir, AUTO_SPEED: '', SPEEDS_MS: '', CUTS_MS: '', FRAME_PATCHES: spec });
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /frame patches: #0 8 frame\(s\) painted/);
+      const raw = path.join(dir, 'raw.mp4');
+      // 1920x1080 output: the box is at 4/3 x 6 of the 320x180 frame
+      assert.ok(isRed(pixel(raw, 9, 960, 540)), 'painted where the page is white, as in the reference');
+      assert.ok(pixel(raw, 1, 960, 540)[0] < 60, 'left alone where the page is black');
+      assert.ok(pixel(raw, 9, 200, 200)[0] > 200, 'nothing painted outside the patch');
+      assert.ok(fs.readdirSync(path.join(dir, 'patched')).length > 0, 'patched copies beside the take');
+      assert.ok(fs.readFileSync(path.join(dir, 'frames.json'), 'utf8').includes('00006.jpg'), 'frames.json untouched');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

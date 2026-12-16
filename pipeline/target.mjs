@@ -37,6 +37,7 @@ const KNOWN_KEYS = new Set([
   'blurSelectors',
   'styles',
   'replaceText',
+  'mockResponses',
   'profile',
   'auth',
   'secrets',
@@ -249,6 +250,7 @@ export function loadTarget(ref) {
     blurSelectors: cfg.blurSelectors ?? [],
     styles: normaliseStyles(cfg.styles),
     replaceText: normaliseReplace(cfg.replaceText),
+    mockResponses: normaliseMocks(cfg.mockResponses),
     profile: cfg.profile ?? null,
     secrets: cfg.secrets ?? {},
     auth,
@@ -286,6 +288,91 @@ export function normaliseReplace(pairs) {
     }
     return { from: p.from, to: p.to, whole: p.whole === true };
   });
+}
+
+// mockResponses: [{ url, method?, status?, body | bodyFile, contentType?, delayMs? }]
+// answer a request the app makes with a saved response, in the browser only.
+// For a beat whose server side is down on the day (an AI endpoint answering
+// 502): the take shows the app's own UI drawing a response saved from a working
+// run. `url` is a CDP pattern (* and ? wildcards), `bodyFile` a path from the
+// repo root (keep a private app's file private), `delayMs` how long the app
+// waits first, as the real server would. Nothing reaches the server.
+export const REPO_DIR = path.join(HERE, '..');
+
+export function normaliseMocks(list, baseDir = REPO_DIR) {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) throw new Error('target mockResponses must be an array of { url, body | bodyFile, ... }');
+  return list.map((m, i) => {
+    const at = `target mockResponses[${i}]`;
+    if (!isPlain(m) || typeof m.url !== 'string' || !m.url) throw new Error(`${at} needs a non-empty "url" pattern`);
+    const hasFile = typeof m.bodyFile === 'string' && m.bodyFile.length > 0;
+    if ((m.body !== undefined) === hasFile) throw new Error(`${at} needs exactly one of "body" or "bodyFile"`);
+    let body;
+    if (hasFile) {
+      const file = path.resolve(baseDir, m.bodyFile);
+      if (!fs.existsSync(file)) throw new Error(`${at} bodyFile not found: ${m.bodyFile}`);
+      body = fs.readFileSync(file, 'utf8');
+    } else {
+      body = typeof m.body === 'string' ? m.body : JSON.stringify(m.body);
+    }
+    const status = m.status ?? 200;
+    if (!Number.isInteger(status) || status < 100 || status > 599) throw new Error(`${at} "status" must be an HTTP status code`);
+    const delayMs = m.delayMs ?? 0;
+    if (typeof delayMs !== 'number' || delayMs < 0) throw new Error(`${at} "delayMs" must be a number of ms, 0 or more`);
+    return {
+      url: m.url,
+      method: m.method ? String(m.method).toUpperCase() : null,
+      status,
+      body,
+      contentType: m.contentType ?? (/^\s*[[{]/.test(body) ? 'application/json' : 'text/plain'),
+      delayMs,
+      source: hasFile ? m.bodyFile : 'inline',
+    };
+  });
+}
+
+// A CDP URL pattern (* any run, ? one character) as a regular expression.
+export const urlPatternRegex = (pattern) =>
+  new RegExp(`^${pattern.split('').map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+^${}()|[\]\\/]/g, (x) => `\\${x}`))).join('')}$`);
+
+export const mockFor = (mocks, url, method) =>
+  mocks.find((m) => (!m.method || m.method === String(method).toUpperCase()) && urlPatternRegex(m.url).test(url)) ?? null;
+
+// Pauses the requests whose URL matches a mock (CDP Fetch), answers the ones
+// that match its method too, and lets every other one through unchanged. The
+// answer carries CORS headers for the request's origin: the app's API is
+// usually on another host.
+export async function installMocks(cdp, mocks, log = () => {}) {
+  if (!mocks?.length) return;
+  cdp.on('Fetch.requestPaused', async (ev) => {
+    const m = mockFor(mocks, ev.request.url, ev.request.method);
+    try {
+      if (!m) {
+        await cdp.send('Fetch.continueRequest', { requestId: ev.requestId });
+        return;
+      }
+      if (m.delayMs) await new Promise((r) => setTimeout(r, m.delayMs));
+      const origin = Object.entries(ev.request.headers ?? {}).find(([k]) => k.toLowerCase() === 'origin')?.[1];
+      const responseHeaders = [{ name: 'Content-Type', value: m.contentType }];
+      if (origin) {
+        responseHeaders.push(
+          { name: 'Access-Control-Allow-Origin', value: origin },
+          { name: 'Access-Control-Allow-Credentials', value: 'true' },
+        );
+      }
+      await cdp.send('Fetch.fulfillRequest', {
+        requestId: ev.requestId,
+        responseCode: m.status,
+        responseHeaders,
+        body: Buffer.from(m.body, 'utf8').toString('base64'),
+      });
+      log(`mocked: ${ev.request.method} ${m.url} -> ${m.status} (${m.source})`);
+    } catch (e) {
+      log(`mock: ${e.message}`);
+    }
+  });
+  const patterns = [...new Set(mocks.map((m) => m.url))].map((urlPattern) => ({ urlPattern, requestStage: 'Request' }));
+  await cdp.send('Fetch.enable', { patterns });
 }
 
 // The real values a text still holds: a replaceText `from` (a whole word for a

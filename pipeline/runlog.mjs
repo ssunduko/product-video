@@ -138,12 +138,15 @@ export function openJournal(dir, { video, options = {}, now = () => new Date().t
       return { interrupted };
     },
 
-    // a step's inputs: its arguments, env, the files it was given and the
-    // outputs of the step before it in its chain
+    // a step's inputs: its arguments, env, the files it was given, and the
+    // outputs *and inputs* of the step before it in its chain. The inputs carry
+    // the whole chain: a step can read an earlier step's files too (compose
+    // reads assemble's raw.mp4, not only project's zoom regions), so a change
+    // upstream must reach it even when the step in between wrote the same files.
     inputsOf({ args = [], env = {}, files = [], after = null }) {
       const given = [...new Set(files.filter((f) => typeof f === 'string' && path.isAbsolute(f)))].sort()
         .map((f) => [path.basename(f), signature(f)]);
-      const prev = after ? j.steps[after]?.outputsHash ?? null : null;
+      const prev = after ? [j.steps[after]?.outputsHash ?? null, j.steps[after]?.inputsHash ?? null] : null;
       const envSorted = Object.keys(env).sort().map((k) => [k, env[k]]);
       return sha(JSON.stringify({ args, env: envSorted, given, prev }));
     },
