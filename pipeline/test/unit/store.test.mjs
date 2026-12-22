@@ -143,6 +143,9 @@ describe('what is indexed', () => {
     assert.ok(recs.slice(1).every((r) => r.text === undefined));
     assert.ok(SEARCHABLE.includes('video') && TYPES.video.embed);
     for (const r of recs) normalise(r); // every one is a valid record
+    // the tickets the link was posted on join the line, each once
+    const posted = { ...state, published: { ...state.published, jira: [{ ticket: 'DEMO-1', comment: '1' }, { ticket: 'DEMO-2', comment: '2' }, { ticket: 'DEMO-1', comment: '3' }] } };
+    assert.equal(videoRecords(posted, { title: 'Tour' })[0].text, 'Video "Tour" (tour, app demoapp) is published; last build built on 2026-11-01; visual review PASS on 2026-11-02; published to Google Drive on 2026-11-03; link posted on DEMO-1, DEMO-2.');
   });
 
   test('syncing writes only what changed and removes files that are gone', async () => {
