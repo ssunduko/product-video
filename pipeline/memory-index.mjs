@@ -183,7 +183,7 @@ export const defaultAppOf = (rel) => /^memory\/features\/([^/]+)\//.exec(rel)?.[
 // acceptance) and publication, each keyed by its time so the store keeps their
 // history as the state moves on
 // one searchable line about a video: what it is, where it stands, its last
-// build, review and publication. Only this line is embedded, so it changes
+// build, review and publication, and the tickets its link was posted on. Only this line is embedded, so it changes
 // (and is embedded again) only when one of those does.
 export function videoSummary(state, title) {
   const day = (t) => String(t ?? '').slice(0, 10);
@@ -198,6 +198,8 @@ export function videoSummary(state, title) {
     a && `accepted with ${(a.findings ?? []).length} open finding(s) on ${day(a.at)}`,
     // the destination is recorded as its setting and kind ("PUBLISH_DEST (google-drive-folder)"): say where it is
     p && `published to ${/drive/i.test(p.destination ?? '') ? 'Google Drive' : String(p.destination ?? 'its destination').replace(/^[A-Z_]+ \((.+)\)$/, '$1')}${state.youtube ? ' and YouTube' : ''} on ${day(p.at)}`,
+    // the tickets its link was posted on, so a search by ticket finds the video
+    p?.jira?.length && `link posted on ${[...new Set(p.jira.map((j) => j.ticket))].join(', ')}`,
   ].filter(Boolean).join('; ') + '.';
 }
 
